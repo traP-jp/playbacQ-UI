@@ -821,6 +821,115 @@
   margin-top: 12px;
 }
 
+.reaction-bar {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin: 12px 0 8px;
+  padding: 6px 12px;
+  background-color: var(--mat-sys-surface-container-lowest, #ffffff);
+  border: 1px solid var(--mat-sys-outline-variant, rgba(0, 0, 0, 0.06));
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.reaction-stamp-list {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.reaction-stamp-list::-webkit-scrollbar {
+  display: none;
+}
+
+.reaction-stamp-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 0.12s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.15s ease;
+}
+
+.reaction-stamp-btn:hover {
+  background-color: var(--mat-sys-surface-container-high, rgba(0, 0, 0, 0.05));
+  transform: scale(1.12);
+}
+
+.reaction-stamp-btn:active {
+  transform: scale(0.9);
+  background-color: rgba(0, 91, 172, 0.12);
+}
+
+.reaction-stamp-btn app-stamp-image,
+.reaction-stamp-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.reaction-picker-trigger-wrapper {
+  position: sticky;
+  right: 0;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  margin-left: 4px;
+  background: linear-gradient(90deg,
+      transparent 0%,
+      var(--mat-sys-surface-container-lowest, #ffffff) 22%);
+}
+
+.reaction-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1.5px solid var(--mat-sys-outline, #757575);
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--mat-sys-on-surface-variant, #555555);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
+}
+
+.reaction-picker-btn:hover {
+  background-color: rgba(0, 91, 172, 0.08);
+  border-color: var(--mat-sys-primary, #005bac);
+  color: var(--mat-sys-primary, #005bac);
+}
+
+.reaction-picker-btn:active {
+  transform: scale(0.92);
+}
+
 /* Small screens: keep the player and comment controls inside the viewport. */
 @media (max-width: 600px) {
   .player-container {
@@ -927,5 +1036,21 @@
 
   .stamp-picker-popup {
     right: 0;
+  }
+
+  .reaction-bar {
+    margin: 8px 0;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+
+  .reaction-stamp-list {
+    justify-content: flex-start;
+    gap: 4px;
+  }
+
+  .reaction-stamp-btn {
+    width: 38px;
+    height: 38px;
   }
 }

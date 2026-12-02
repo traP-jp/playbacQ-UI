@@ -13,6 +13,22 @@
     }
   </div>
   @if (!isEmbed){
+  <div class="reaction-bar" role="toolbar">
+    <div class="reaction-stamp-list">
+      @for (stamp of defaultReactionStamps; track stamp.id) {
+      <button type="button" class="reaction-stamp-btn" [title]="':' + stamp.name + ':'" (click)="sendReaction(stamp)">
+        <app-stamp-image [stampId]="stamp.id" [alt]="stamp.name" />
+      </button>
+      }
+    </div>
+    <div class="reaction-picker-trigger-wrapper">
+      <button type="button" class="reaction-picker-btn" title="スタンプを選択" aria-label="スタンプピッカーを開く">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+  </div>
   <div class="comment-bar">
     <span class="command-comment-wrapper">
       <button class="command-toggle-btn" (click)="toggleCommandMenu()" title="コマンド設定">
