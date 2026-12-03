@@ -12,8 +12,10 @@ import { CommentService } from '../../core/services/comment.service';
 import { AuthService } from '../../core/services/auth.service';
 import { UserService } from '../../core/services/user.service';
 import { StampService } from '../../core/services/stamp.service';
+import { ReactionService } from '../../core/services/reaction.service';
 import { EditVideoDialogComponent } from './edit-video-dialog.component';
 import { Comment } from './comment';
+import { Reactions } from './reactions';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { By } from '@angular/platform-browser';
@@ -55,9 +57,12 @@ describe('PlayerComponent', () => {
   let authService: AuthService;
   let userService: UserService;
   let stampService: StampService;
+  let reactionService: ReactionService;
   let messagesSubject: Subject<any>;
+  let reactionsSubject: Subject<any>;
   beforeEach(async () => {
     messagesSubject = new Subject<any>();
+    reactionsSubject = new Subject<any>();
     const mockTagService = {
       getTag: vi.fn().mockReturnValue(of([])),
     };
@@ -104,6 +109,13 @@ describe('PlayerComponent', () => {
       getStampURL: vi.fn().mockReturnValue(null),
       getStampBlobUrl: vi.fn().mockReturnValue(of('blob:mock-url')),
     };
+    const mockReactionService = {
+      getReactions: vi.fn().mockReturnValue(of([])),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      postReaction: vi.fn().mockReturnValue(of({})),
+      reactions$: reactionsSubject.asObservable(),
+    };
     const mockMatDialog = {
       open: vi.fn(),
     };
@@ -132,6 +144,7 @@ describe('PlayerComponent', () => {
         { provide: UserService, useValue: mockUserService },
         { provide: AuthService, useValue: mockAuthService },
         { provide: StampService, useValue: mockStampService },
+        { provide: ReactionService, useValue: mockReactionService },
       ],
     }).compileComponents();
 
@@ -142,6 +155,7 @@ describe('PlayerComponent', () => {
     userService = TestBed.inject(UserService);
     authService = TestBed.inject(AuthService);
     stampService = TestBed.inject(StampService);
+    reactionService = TestBed.inject(ReactionService);
 
     component.videoMetadata = {
       video_id: 'ABCD1234',
@@ -968,9 +982,12 @@ describe('PlayerComponent', () => {
     component['ctx'] = mockCtx as any;
     const mockComment1 = { draw: vi.fn() } as any;
     const mockComment2 = { draw: vi.fn() } as any;
+    const mockReaction1 = { draw: vi.fn() } as any;
     component['comments'] = [mockComment1, mockComment2];
+    component['reactions'] = [mockReaction1];
     component.startCommentLoop();
     expect(mockCtx.clearRect).toHaveBeenCalledWith(0, 0, 1920, 1080);
+    expect(mockReaction1.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(mockComment1.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(mockComment2.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(window.requestAnimationFrame).toHaveBeenCalled();
@@ -982,6 +999,41 @@ describe('PlayerComponent', () => {
     expect((component as any).comments[0].text).toBe('Real-time Comment');
     expect((component as any).comments[0].timestamp).toBe(123);
     expect((component as any).comments[0].fillColor).toBe('#FF0000');
+  });
+  it('should load reactions in non-embed mode and skip in embed mode', () => {
+    vi.spyOn(component, 'initPlayer').mockImplementation(() => {});
+    vi.spyOn(component, 'startCommentLoop').mockImplementation(() => {});
+    const getReactionsSpy = vi
+      .spyOn(reactionService, 'getReactions')
+      .mockReturnValue(of([{ reaction: 'stamp-1', timestamp: 12.5 }] as any));
+
+    component.ngOnInit();
+
+    expect(getReactionsSpy).toHaveBeenCalledWith('ABCD1234');
+    expect((component as any).reactions.length).toBe(1);
+    expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+    expect((component as any).reactions[0].reaction).toBe('stamp-1');
+    expect((component as any).reactions[0].timestamp).toBe(12.5);
+
+    getReactionsSpy.mockClear();
+    vi.spyOn(component['route'], 'snapshot', 'get').mockReturnValue({
+      data: { embed: true },
+      queryParamMap: { get: () => null },
+    } as any);
+    component.ngOnInit();
+    expect(getReactionsSpy).not.toHaveBeenCalled();
+  });
+  it('should receive reactions in real-time via WebSocket', () => {
+    reactionsSubject.next({ reaction: 'stamp-ws', timestamp: 45.5 });
+    expect((component as any).reactions.length).toBe(1);
+    expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+    expect((component as any).reactions[0].reaction).toBe('stamp-ws');
+    expect((component as any).reactions[0].timestamp).toBe(45.5);
+
+    reactionsSubject.next({});
+    expect((component as any).reactions.length).toBe(2);
+    expect((component as any).reactions[1].reaction).toBe('');
+    expect((component as any).reactions[1].timestamp).toBe(0.0);
   });
   // 再生数カウントテスト
   it('should count view when video is played', async () => {
@@ -1118,32 +1170,6 @@ describe('PlayerComponent', () => {
     afterClosedSubject.next(null as any);
     expect(editVideoSpy).not.toHaveBeenCalled();
   });
-  // スタンプ検索テスト
-  it('should return stamp rows based on search input', () => {
-    const mockStamps: Stamp[] = [
-      { id: 'id-1', name: 'stamp1' },
-      { id: 'id-2', name: 'stamp2' },
-      { id: 'id-3', name: 'stamp3' },
-      { id: 'id-4', name: 'stamp4' },
-      { id: 'id-5', name: 'stamp5' },
-      { id: 'id-6', name: 'stamp6' },
-      { id: 'id-7', name: 'stamp7' },
-      { id: 'id-8', name: 'stamp8' },
-      { id: 'id-9', name: 'stamp9' },
-      { id: 'id-10', name: 'stamp10' },
-      { id: 'id-11', name: 'test1' },
-      { id: 'id-12', name: 'test2' },
-      { id: 'id-13', name: 'test3' },
-      { id: 'id-14', name: 'test4' },
-      { id: 'id-15', name: 'test5' },
-    ];
-    vi.spyOn(stampService, 'getStamps').mockReturnValue(mockStamps);
-    component.stampSearchQuery = 'stamp';
-    expect(component.stampRows()).toEqual([
-      mockStamps.slice(0, 8),
-      mockStamps.slice(8, 10),
-    ]);
-  });
   // スタンプピッカーの開閉テスト
   it('should toggle stamp picker', () => {
     vi.spyOn(stampService, 'getStamps').mockReturnValue([]);
@@ -1170,34 +1196,108 @@ describe('PlayerComponent', () => {
     expect(component.isStampPickerOpen).toBe(true);
     expect(mockLoadStampsSpy).not.toHaveBeenCalled();
   });
+  it('should toggle reaction picker', () => {
+    vi.spyOn(stampService, 'getStamps').mockReturnValue([]);
+    const mockLoadStampsSpy = vi.spyOn(stampService, 'loadStamps').mockReturnValue(of([]));
+    mockLoadStampsSpy.mockClear();
+    expect(component.isReactionPickerOpen).toBe(false);
+    component.toggleReactionPicker();
+    expect(component.isReactionPickerOpen).toBe(true);
+    expect(mockLoadStampsSpy).toHaveBeenCalledTimes(1);
+
+    mockLoadStampsSpy.mockClear();
+    component.toggleReactionPicker();
+    expect(component.isReactionPickerOpen).toBe(false);
+    expect(mockLoadStampsSpy).not.toHaveBeenCalled();
+
+    mockLoadStampsSpy.mockClear();
+    vi.spyOn(stampService, 'getStamps').mockReturnValue([{ id: 'id-1', name: 'stamp1' }]);
+    component.toggleReactionPicker();
+    expect(component.isReactionPickerOpen).toBe(true);
+    expect(mockLoadStampsSpy).not.toHaveBeenCalled();
+  });
+  it('should send reaction on reaction stamp selection', () => {
+    const stamp: Stamp = { id: 'id-1', name: 'stamp1' };
+    const sendReactionSpy = vi.spyOn(component, 'sendReaction').mockImplementation(() => {});
+    component.isReactionPickerOpen = true;
+
+    component.onReactionStampSelected(stamp);
+
+    expect(sendReactionSpy).toHaveBeenCalledWith(stamp);
+  });
+  describe('sendReaction and commentSize', () => {
+    it('should warn and return early in sendReaction when player is not initialized', () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const postReactionSpy = vi.spyOn(reactionService, 'postReaction');
+      (component as any).player = null;
+
+      component.sendReaction({ id: 'stamp-1', name: 'iine' });
+
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        'Player is not initialized yet. Cannot send comment.',
+      );
+      expect(postReactionSpy).not.toHaveBeenCalled();
+      expect((component as any).reactions.length).toBe(0);
+    });
+
+    it('should push reaction and call postReaction when player is initialized', () => {
+      const postReactionSpy = vi
+        .spyOn(reactionService, 'postReaction')
+        .mockReturnValue(of({} as any));
+      const stamp: Stamp = { id: 'stamp-1', name: 'iine' };
+      (component as any).player = { currentTime: 42.5 };
+
+      component.sendReaction(stamp);
+
+      expect((component as any).reactions.length).toBe(1);
+      expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+      expect((component as any).reactions[0].reaction).toBe('stamp-1');
+      expect((component as any).reactions[0].timestamp).toBe(42.5);
+      expect(postReactionSpy).toHaveBeenCalledWith('ABCD1234', 'stamp-1', 42.5);
+    });
+
+    it('should fallback currentTime to 0 in sendReaction when player.currentTime is undefined', () => {
+      const postReactionSpy = vi
+        .spyOn(reactionService, 'postReaction')
+        .mockReturnValue(of({} as any));
+      (component as any).player = { currentTime: undefined };
+
+      component.sendReaction({ id: 'stamp-2', name: 'pro' });
+
+      expect(postReactionSpy).toHaveBeenCalledWith('ABCD1234', 'stamp-2', 0);
+    });
+
+    it('should alert when postReaction fails', () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      vi.spyOn(reactionService, 'postReaction').mockReturnValue(
+        throwError(() => new Error('Failed to post reaction')),
+      );
+      (component as any).player = { currentTime: 10 };
+
+      component.sendReaction({ id: 'stamp-1', name: 'iine' });
+
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledWith('リアクションの投稿に失敗しました。');
+    });
+
+    it('should return current comments length from commentSize', () => {
+      (component as any).comments = [];
+      expect(component.commentSize()).toBe(0);
+
+      (component as any).comments = [
+        new Comment('c1', 1, '', stampService),
+        new Comment('c2', 2, '', stampService),
+      ];
+      expect(component.commentSize()).toBe(2);
+    });
+  });
   it('should insert stamp into comment input when stamp is clicked', () => {
     const commentInputEl = fixture.debugElement.query(By.css('.comment-input'))
       .nativeElement as HTMLInputElement;
     commentInputEl.value = 'Hello ';
     component.insertStamp('stamp1');
     expect(commentInputEl.value).toBe('Hello :stamp1:');
-  });
-  it('should call StampService.getStampURL', () => {
-    const getStampURLSpy = vi.spyOn(stampService, 'getStampURL').mockReturnValue('mock-url');
-    component.getStampImageUrl('stamp1');
-    expect(getStampURLSpy).toHaveBeenCalledWith('stamp1');
-  });
-  it('should store hovered stamp name when mouse hovered', () => {
-    const mockStamp: Stamp = { id: 'stamp-1', name: 'stamp1' };
-    component.onStampHover(mockStamp);
-    expect(component.hoveredStamp).toEqual(mockStamp);
-  });
-  it('should trackByRow function return index', () => {
-    const index = 5;
-    const row: Stamp[] = [
-      { id: 'stamp-id-1', name: 'stamp1' },
-      { id: 'stamp-id-2', name: 'stamp2' },
-    ];
-    expect(component.trackByRow(index, row)).toBe('stamp-id-1');
-
-    const index2 = 3;
-    const row2: Stamp[] = [];
-    expect(component.trackByRow(index2, row2)).toBe('3');
   });
   // 枠外クリックでメニューを閉じるテスト
   it('should close more menu when clicking outside', async () => {
@@ -1259,6 +1359,25 @@ describe('PlayerComponent', () => {
     component.onDocumentClick(mockEvent);
     expect(component.isStampPickerOpen).toBe(true);
   });
+  it('should close reaction picker when clicking outside', async () => {
+    const reactionWrapperElement = document.createElement('div');
+    const outsideElement = document.createElement('button');
+    component.isReactionPickerOpen = true;
+    component.reactionActionWrapperRef = new ElementRef(reactionWrapperElement);
+    const mockEvent = { target: outsideElement } as unknown as MouseEvent;
+    component.onDocumentClick(mockEvent);
+    expect(component.isReactionPickerOpen).toBe(false);
+  });
+  it('should not close reaction picker when clicking inside', async () => {
+    const reactionWrapperElement = document.createElement('div');
+    const insideElement = document.createElement('input');
+    reactionWrapperElement.appendChild(insideElement);
+    component.isReactionPickerOpen = true;
+    component.reactionActionWrapperRef = new ElementRef(reactionWrapperElement);
+    const mockEvent = { target: insideElement } as unknown as MouseEvent;
+    component.onDocumentClick(mockEvent);
+    expect(component.isReactionPickerOpen).toBe(true);
+  });
   it('should toggle more menu', () => {
     component.isMoreMenuOpen = false;
     component.toggleMoreMenu();
@@ -1273,5 +1392,526 @@ describe('PlayerComponent', () => {
     component.ngOnDestroy();
     expect(disconnectSpy).toHaveBeenCalled();
     expect(hlsDestroySpy).toHaveBeenCalled();
+  });
+
+  describe('Full branch and line coverage for PlayerComponent', () => {
+    describe('decideYPosition coverage', () => {
+      it('should handle sorting comments by timestamp', () => {
+        const c1 = new Comment('c1', 10, '', stampService);
+        const c2 = new Comment('c2', 5, '', stampService);
+        const c3 = new Comment('c3', 5, '', stampService);
+        (component as any).comments = [c1, c2, c3];
+        component.decideYPosition();
+        expect((component as any).comments[0].timestamp).toBe(5);
+        expect((component as any).comments[2].timestamp).toBe(10);
+      });
+
+      it('should calculate y for shita comments, handle collision and expired slots', () => {
+        const c1 = new Comment('shita1', 1, 'shita', stampService);
+        c1.height = 30;
+        c1.appearTime = 5;
+
+        const c2 = new Comment('shita2', 2, 'shita', stampService);
+        c2.height = 30;
+        c2.appearTime = 5;
+
+        const c3 = new Comment('shita3', 10, 'shita', stampService);
+        c3.height = 30;
+        c3.appearTime = 5;
+
+        (component as any).comments = [c1, c2, c3];
+        component.decideYPosition();
+        expect(c1.y).toBeDefined();
+        expect(c2.y).toBeDefined();
+        expect(c3.y).toBeDefined();
+      });
+
+      it('should fallback to random y for shita comment when no space available', () => {
+        const huge = new Comment('huge shita', 1, 'shita', stampService);
+        huge.height = 2000;
+        (component as any).comments = [huge];
+        component.decideYPosition();
+        expect(huge.y).toBeDefined();
+      });
+
+      it('should handle collision and expired slots for ue and default comments', () => {
+        const c1 = new Comment('ue1', 1, 'ue', stampService);
+        c1.height = 30;
+        c1.appearTime = 5;
+
+        const c2 = new Comment('ue2', 2, 'ue', stampService);
+        c2.height = 30;
+        c2.appearTime = 5;
+
+        const c3 = new Comment('ue3', 10, 'ue', stampService);
+        c3.height = 30;
+        c3.appearTime = 5;
+
+        (component as any).comments = [c1, c2, c3];
+        component.decideYPosition();
+        expect(c1.y).toBeDefined();
+        expect(c2.y).toBeDefined();
+        expect(c3.y).toBeDefined();
+      });
+
+      it('should fallback to random y for non-shita comment when no space available', () => {
+        const huge = new Comment('huge ue', 1, 'ue', stampService);
+        huge.height = 2000;
+        (component as any).comments = [huge];
+        component.decideYPosition();
+        expect(huge.y).toBeDefined();
+      });
+    });
+
+    describe('applyCommand and comment input coverage', () => {
+      it('should handle hex color command and replace existing color, pos, and size commands', () => {
+        const cmdInput = component.commandInputRef.nativeElement;
+
+        cmdInput.value = 'red ue big';
+        component.toggleCommand('#123456', cmdInput);
+        expect(cmdInput.value).toBe('ue big #123456');
+
+        component.toggleCommand('shita', cmdInput);
+        expect(cmdInput.value).toBe('big #123456 shita');
+
+        component.toggleCommand('small', cmdInput);
+        expect(cmdInput.value).toBe('#123456 shita small');
+      });
+
+      it('should handle onInput event', () => {
+        const event = { target: { value: 'typed comment' } } as unknown as Event;
+        component.onInput(event);
+        expect(component.inputCommentValue()).toBe('typed comment');
+      });
+
+      it('should validate comment length and presence of player in isValidComment', () => {
+        (component as any).player = null as any;
+        expect(component.isValidComment()).toBe(false);
+
+        (component as any).player = {} as any;
+        component.inputCommentValue.set('');
+        expect(component.isValidComment()).toBe(false);
+
+        component.inputCommentValue.set('valid');
+        expect(component.isValidComment()).toBe(true);
+
+        component.inputCommentValue.set('a'.repeat(141));
+        expect(component.isValidComment()).toBe(false);
+      });
+
+      it('should handle sendComment guard conditions', () => {
+        const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        (component as any).player = null as any;
+        component.sendComment();
+        expect(consoleWarnSpy).toHaveBeenCalledWith(
+          'Player is not initialized yet. Cannot send comment.',
+        );
+
+        (component as any).player = { currentTime: undefined } as any;
+        component.inputCommentValue.set('   ');
+        component.sendComment();
+
+        const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+        component.inputCommentValue.set('a'.repeat(141));
+        component.sendComment();
+        expect(alertSpy).toHaveBeenCalledWith(
+          'あり得ないことが起きています。HTMLを改竄していませんか？',
+        );
+
+        vi.spyOn(commentService, 'postComment').mockReturnValue(of({} as any));
+        component.inputCommentValue.set('valid comment');
+        component.commandInputRef.nativeElement.value = '';
+        component.sendComment();
+        expect((component as any).comments.length).toBeGreaterThan(0);
+
+        // Cover this.player?.currentTime ?? 0 when this.player becomes null mid-function
+        (component as any).player = { currentTime: 10 } as any;
+        component.inputCommentValue.set('test comment');
+        Object.defineProperty(component.commandInputRef.nativeElement, 'value', {
+          get: () => {
+            (component as any).player = null as any;
+            return '';
+          },
+          configurable: true,
+        });
+        component.sendComment();
+      });
+    });
+
+    describe('deleteVideo, removeTag, and insertStamp edge cases', () => {
+      it('should return early from deleteVideo and removeTag if videoMetadata is null', () => {
+        component.videoMetadata = null;
+        component.deleteVideo();
+        component.removeTag({ tag_id: 1, name: 'tag', status: 0 });
+      });
+
+      it('should handle insertStamp when comment length would exceed 140 or selections are null', () => {
+        const input = component.commentInputRef.nativeElement;
+        input.value = 'a'.repeat(135);
+        component.insertStamp('longstampname');
+        expect(input.value).toBe('a'.repeat(135));
+
+        input.value = 'test ';
+        Object.defineProperty(input, 'selectionStart', { value: null, configurable: true });
+        Object.defineProperty(input, 'selectionEnd', { value: null, configurable: true });
+        component.insertStamp('stamp1');
+        expect(input.value).toBe('test :stamp1:');
+      });
+    });
+
+    describe('parseUtcDate and initMetadata branches', () => {
+      it('should parse date without timezone and return null for invalid date', () => {
+        const validWithoutTz = (component as any).parseUtcDate('2024-01-01T12:00:00');
+        expect(validWithoutTz).toBeInstanceOf(Date);
+
+        const invalid = (component as any).parseUtcDate('invalid-date');
+        expect(invalid).toBeNull();
+      });
+
+      it('should handle user icon revoke and null user_id in initMetadata', () => {
+        component.userIconUrl = 'blob:test';
+        const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL');
+        const mockBlob = new Blob(['icon']);
+        vi.spyOn(userService, 'getUserIcon').mockReturnValue(of(mockBlob));
+
+        const mockVideo = {
+          video_id: 'v1',
+          user_id: 'u1',
+          created_at: '2024-01-01T00:00:00Z',
+          type: 'internal',
+        };
+        vi.spyOn(videoService, 'getVideoById').mockReturnValue(of(mockVideo as any));
+        vi.spyOn(videoService, 'getLikes').mockReturnValue(of([]));
+        vi.spyOn(authService, 'getUserID').mockReturnValue(of({ userId: 'u1' } as any));
+        component.isEmbed = false;
+        component.ngOnInit();
+        expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:test');
+
+        const mockVideoNoUser = {
+          video_id: 'v1',
+          user_id: '',
+          created_at: '2024-01-01T00:00:00Z',
+          type: 'internal',
+        };
+        vi.spyOn(videoService, 'getVideoById').mockReturnValue(of(mockVideoNoUser as any));
+        component.ngOnInit();
+      });
+
+      it('should handle WebSocket message variations and userId null', () => {
+        messagesSubject.next({ content: 'content only', timestamp: 1 });
+        expect(
+          (component as any).comments.some((c: { text: string }) => c.text === 'content only'),
+        ).toBe(true);
+
+        messagesSubject.next({ timestamp: 2 });
+        expect((component as any).comments.some((c: { text: string }) => c.text === '')).toBe(true);
+
+        vi.spyOn(authService, 'getUserID').mockReturnValue(of(null as any));
+        vi.spyOn(videoService, 'getLikes').mockReturnValue(of(['u1']));
+        component.isEmbed = false;
+        component.ngOnInit();
+        expect((component as any).userId).toBeNull();
+        expect(component.isLiked).toBe(false);
+
+        vi.spyOn(authService, 'getUserID').mockReturnValue(of({} as any));
+        vi.spyOn(videoService, 'getLikes').mockReturnValue(of(['']));
+        component.ngOnInit();
+        expect((component as any).userId).toBeNull();
+
+        component.videoMetadata = null;
+        expect(component.isVideoOwner()).toBe(false);
+      });
+    });
+
+    describe('Player initialization and Plyr UI branches', () => {
+      it('should handle embed token null and non-null branches', () => {
+        (component as any).route.snapshot.queryParamMap.get = vi.fn().mockReturnValue(null);
+        component.isEmbed = true;
+        vi.spyOn(commentService, 'getEmbedComments').mockReturnValue(of([]));
+        component.ngOnInit();
+      });
+
+      it('should handle playerElement null branches in initPlayer', () => {
+        const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        component.videoMetadata = { video_id: 'v1', type: 'youtube' } as any;
+        component.ytRef = undefined as any;
+        (component as any).initPlayer();
+        expect(consoleErrorSpy).toHaveBeenCalledWith('Player element not found!');
+
+        component.videoMetadata = { video_id: 'v1', type: 'internal' } as any;
+        component.hlsRef = undefined as any;
+        (component as any).initPlayer();
+        expect(consoleErrorSpy).toHaveBeenCalledWith('Player element not found!');
+      });
+
+      it('should handle Hls events and errors', () => {
+        const mockHlsInstance = {
+          loadSource: vi.fn(),
+          attachMedia: vi.fn(),
+          on: vi.fn(),
+          once: vi.fn(),
+          startLoad: vi.fn(),
+          recoverMediaError: vi.fn(),
+          destroy: vi.fn(),
+        };
+        (component as any).hls = mockHlsInstance;
+
+        const videoEl = document.createElement('video');
+        component.hlsRef = new ElementRef(videoEl);
+        component.videoMetadata = { video_id: 'v1', type: 'internal' } as any;
+        (component as any).initPlayer();
+
+        const manifestCallback = mockHlsInstance.once.mock.calls.find(
+          (c) => c[0] === Hls.Events.MANIFEST_PARSED,
+        )?.[1];
+        if (manifestCallback) {
+          vi.spyOn(videoEl, 'play').mockImplementation(async () => {});
+          manifestCallback();
+        }
+
+        const errorCallback = mockHlsInstance.on.mock.calls.find(
+          (c) => c[0] === Hls.Events.ERROR,
+        )?.[1];
+        if (errorCallback) {
+          errorCallback(Hls.Events.ERROR, { type: Hls.ErrorTypes.NETWORK_ERROR, fatal: false });
+          errorCallback(Hls.Events.ERROR, { type: Hls.ErrorTypes.MEDIA_ERROR, fatal: true });
+          expect(mockHlsInstance.recoverMediaError).toHaveBeenCalled();
+          errorCallback(Hls.Events.ERROR, { type: 'OTHER_ERROR', fatal: true });
+          expect(mockHlsInstance.destroy).toHaveBeenCalled();
+          errorCallback(Hls.Events.ERROR, { type: 'OTHER_ERROR', fatal: false });
+        }
+
+        videoEl.dispatchEvent(new Event('error'));
+        Object.defineProperty(videoEl, 'error', { value: { code: 1 }, configurable: true });
+        videoEl.dispatchEvent(new Event('error'));
+      });
+
+      it('should handle Plyr setup branches: non-embed, view count timer caps and buttons', () => {
+        component.isEmbed = false;
+        component.videoMetadata = { video_id: 'v1', duration: 2000, type: 'youtube' } as any;
+        const ytDiv = document.createElement('div');
+        const plyrWrapper = document.createElement('div');
+        plyrWrapper.className = 'plyr';
+        const playBtn = document.createElement('button');
+        playBtn.setAttribute('data-plyr', 'play');
+        const settingBtn = document.createElement('button');
+        settingBtn.setAttribute('data-plyr', 'settings');
+        plyrWrapper.appendChild(playBtn);
+        plyrWrapper.appendChild(settingBtn);
+        ytDiv.appendChild(plyrWrapper);
+        document.body.appendChild(ytDiv);
+
+        (component as any).ytRef = new ElementRef(ytDiv);
+        (component as any).initPlyr(ytDiv, true);
+
+        mockReadyCallback?.();
+
+        (component as any).hasCountedView = true;
+        mockPlayingCallback?.();
+
+        const commentBtn = ytDiv.querySelector(
+          'button.plyr__control--comment',
+        ) as HTMLButtonElement;
+        const loopBtn = ytDiv.querySelector('button.plyr__control--loop') as HTMLButtonElement;
+        commentBtn?.click();
+        loopBtn?.click();
+
+        (component as any).player = null as any;
+        commentBtn?.click();
+        loopBtn?.click();
+
+        document.body.removeChild(ytDiv);
+      });
+
+      it('should handle initPlyr when parentNode of buttons is null and duration is short', () => {
+        component.isEmbed = true;
+        component.videoMetadata = { video_id: 'v1', duration: 100, type: 'internal' } as any;
+        const hlsDiv = document.createElement('div');
+        (component as any).hlsRef = new ElementRef(hlsDiv);
+        (component as any).initPlyr(hlsDiv, false);
+      });
+
+      it('should clean up subscriptions and timers on destroy', () => {
+        const unsubscribeSpy = vi.fn();
+        const reactionUnsubscribeSpy = vi.fn();
+        (component as any).commentSubscription = { unsubscribe: unsubscribeSpy };
+        (component as any).reactionSubscription = { unsubscribe: reactionUnsubscribeSpy };
+        (component as any).animationFrameId = 12345;
+        (component as any).userIconUrl = 'blob:test-icon';
+        const cancelAnimationFrameSpy = vi.spyOn(window, 'cancelAnimationFrame');
+        const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL');
+
+        component.ngOnDestroy();
+        expect(unsubscribeSpy).toHaveBeenCalled();
+        expect(reactionUnsubscribeSpy).toHaveBeenCalled();
+        expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(12345);
+        expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:test-icon');
+      });
+
+      it('should handle destroy when all optional resources are null', () => {
+        (component as any).hls = null;
+        (component as any).commentSubscription = null;
+        (component as any).reactionSubscription = null;
+        (component as any).animationFrameId = 0;
+        (component as any).userIconUrl = '';
+        component.ngOnDestroy();
+      });
+
+      it('should handle getVideoById returning null or undefined videoMetadata', () => {
+        vi.spyOn(videoService, 'getVideoById').mockReturnValue(of(null as any));
+        component.isEmbed = false;
+        component.ngOnInit();
+        expect(component.videoMetadata).toBeNull();
+      });
+
+      it('should cover token branches when token is provided in query params', () => {
+        (component as any).route.snapshot.data = { embed: true };
+        (component as any).route.snapshot.queryParamMap.get = vi
+          .fn()
+          .mockReturnValue('sample-token');
+        component.isEmbed = true;
+        vi.spyOn(commentService, 'getEmbedComments').mockReturnValue(of([]));
+        component.ngOnInit();
+
+        component.videoMetadata = { video_id: 'v1', type: 'internal' } as any;
+        (component as any).initPlayer();
+
+        // Native HLS with token
+        vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
+        const video = component.hlsRef.nativeElement;
+        vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
+        vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
+        (component as any).initPlayer();
+        expect(video.src).toContain('sample-token');
+      });
+
+      it('should cover all Hls error and manifest parsed branches including null hls', () => {
+        vi.spyOn(Hls, 'isSupported').mockReturnValue(true);
+        const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
+        const onceSpy = vi.spyOn(Hls.prototype, 'once').mockImplementation(() => {});
+        vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
+        vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
+        vi.spyOn(Hls.prototype, 'startLoad').mockImplementation(() => {});
+        vi.spyOn(Hls.prototype, 'recoverMediaError').mockImplementation(() => {});
+        vi.spyOn(Hls.prototype, 'destroy').mockImplementation(() => {});
+        vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+
+        component.videoMetadata = { video_id: 'v1', type: 'internal' } as any;
+        (component as any).initPlayer();
+
+        const errorCalls = onSpy.mock.calls.filter((call) => call[0] === Hls.Events.ERROR);
+        const errorCallback = errorCalls[errorCalls.length - 1][1] as Function;
+
+        (component as any).hls = null;
+        errorCallback(Hls.Events.ERROR, {
+          type: Hls.ErrorTypes.NETWORK_ERROR,
+          response: { code: 403 },
+        });
+        errorCallback(Hls.Events.ERROR, { type: Hls.ErrorTypes.NETWORK_ERROR, fatal: false });
+        errorCallback(Hls.Events.ERROR, { type: Hls.ErrorTypes.NETWORK_ERROR, fatal: true });
+        errorCallback(Hls.Events.ERROR, { type: Hls.ErrorTypes.MEDIA_ERROR, fatal: true });
+        errorCallback(Hls.Events.ERROR, { type: 'OTHER_ERROR', fatal: true });
+        errorCallback(Hls.Events.ERROR, { type: 'OTHER_ERROR', fatal: false });
+
+        const onceCalls = onceSpy.mock.calls.filter(
+          (call) => call[0] === Hls.Events.MANIFEST_PARSED,
+        );
+        if (onceCalls.length > 0) {
+          const manifestParsedCallback = onceCalls[onceCalls.length - 1][1] as Function;
+          const video = component.hlsRef.nativeElement;
+          Object.defineProperty(video, 'paused', { value: true, configurable: true });
+          manifestParsedCallback();
+        }
+      });
+
+      it('should cover video.onerror branches', () => {
+        vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
+        const video = component.hlsRef.nativeElement;
+        vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
+        vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
+        vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+
+        (component as any).initPlayer();
+
+        Object.defineProperty(video, 'error', { value: null, configurable: true });
+        video.onerror?.(new Event('error'));
+
+        Object.defineProperty(video, 'error', { value: { code: 1 }, configurable: true });
+        video.onerror?.(new Event('error'));
+
+        Object.defineProperty(video, 'error', { value: { code: 2 }, configurable: true });
+        video.onerror?.(new Event('error'));
+      });
+
+      it('should cover initPlyr when this.player getter returns null', () => {
+        const div = document.createElement('div');
+        Object.defineProperty(component, 'player', {
+          get: () => null,
+          set: () => {},
+          configurable: true,
+        });
+        (component as any).initPlyr(div, false);
+        delete (component as any).player;
+        (component as any).player = null;
+      });
+
+      it('should cover initPlyr elements branches and DOM controls edge cases', () => {
+        delete (component as any).player;
+        (component as any).player = null;
+
+        component.videoMetadata = null;
+        const div = document.createElement('div');
+        (component as any).initPlyr(div, false);
+
+        component.videoMetadata = { video_id: 'v1', duration: 0, type: 'internal' } as any;
+        (component as any).initPlyr(div, false);
+
+        component.isEmbed = false;
+        component.videoMetadata = { video_id: 'v1', duration: 40, type: 'internal' } as any;
+        const hlsDiv = document.createElement('div');
+        const plyrWrapper = document.createElement('div');
+        plyrWrapper.className = 'plyr';
+        const videoWrapper = document.createElement('div');
+        videoWrapper.className = 'plyr__video-wrapper';
+        const plyrControls = document.createElement('div');
+        plyrControls.className = 'plyr__controls';
+        const settingBtn = document.createElement('button');
+        settingBtn.setAttribute('data-plyr', 'settings');
+        plyrControls.appendChild(settingBtn);
+        plyrWrapper.appendChild(videoWrapper);
+        plyrWrapper.appendChild(plyrControls);
+        hlsDiv.appendChild(plyrWrapper);
+        document.body.appendChild(hlsDiv);
+
+        (component as any).hlsRef = new ElementRef(hlsDiv);
+
+        (component as any).initPlyr(hlsDiv, false);
+        if ((component as any).player) {
+          ((component as any).player as any).elements = {
+            container: plyrWrapper,
+            wrapper: videoWrapper,
+            controls: plyrControls,
+          };
+        }
+        mockReadyCallback?.();
+
+        const commentBtn = plyrControls.querySelector('button.plyr__control') as HTMLButtonElement;
+        const loopBtn = plyrControls.querySelectorAll(
+          'button.plyr__control',
+        )[1] as HTMLButtonElement;
+
+        component.commentCanvasRef = null as any;
+        commentBtn?.click();
+
+        (component as any).player = null as any;
+        loopBtn?.click();
+
+        (component as any).player = { loop: false, elements: undefined } as any;
+        settingBtn.remove();
+        mockReadyCallback?.();
+
+        document.body.removeChild(hlsDiv);
+      });
+    });
   });
 });

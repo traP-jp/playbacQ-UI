@@ -13,6 +13,28 @@
     }
   </div>
   @if (!isEmbed){
+  <div class="reaction-bar-wrapper" #reactionActionWrapper>
+    <div class="reaction-bar" role="toolbar">
+      <div class="reaction-stamp-list">
+        @for (stamp of defaultReactionStamps; track stamp.id) {
+        <button type="button" class="reaction-stamp-btn" [title]="':' + stamp.name + ':'" (click)="sendReaction(stamp)">
+          <app-stamp-image [stampId]="stamp.id" [alt]="stamp.name" />
+        </button>
+        }
+      </div>
+      <div class="reaction-picker-trigger-wrapper">
+        <button type="button" class="reaction-picker-btn" title="スタンプを選択" aria-label="スタンプピッカーを開く"
+          (click)="toggleReactionPicker()">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    @if (isReactionPickerOpen) {
+    <app-stamp-picker class="reaction-stamp-picker" (stampSelected)="onReactionStampSelected($event)" />
+    }
+  </div>
   <div class="comment-bar">
     <span class="command-comment-wrapper">
       <button class="command-toggle-btn" (click)="toggleCommandMenu()" title="コマンド設定">
@@ -57,52 +79,18 @@
       <div class="comment-input-wrapper">
         <input #commentInput type="text" class="comment-input" placeholder="コメント..." (keyup.enter)="sendComment()"
           (input)="onInput($event)" maxlength="140">
-        <button type="button" class="stamp-btn" (click)="toggleStampPicker()">
-          <mat-icon>mood</mat-icon>
-        </button>
+        <div class="stamp-picker-wrapper" #stampActionWrapper>
+          <button type="button" class="stamp-btn" (click)="toggleStampPicker()">
+            <mat-icon>mood</mat-icon>
+          </button>
+          @if (isStampPickerOpen) {
+          <app-stamp-picker (stampSelected)="insertStamp($event.name)" />
+          }
+        </div>
         <button type="button" class="send-btn" (click)="sendComment()" [disabled]="!isValidComment()" title="送信"
           aria-label="コメントを送信">
           <mat-icon>send</mat-icon>
         </button>
-        @if (isStampPickerOpen){
-        <div class="stamp-picker-popup" #stampActionWrapper>
-
-          <!-- 検索バー -->
-          <div class="stamp-search-bar">
-            <mat-icon class="search-icon">search</mat-icon>
-            <input type="text" class="stamp-search-input" placeholder="スタンプを検索" [(ngModel)]="stampSearchQuery"
-              (click)="$event.stopPropagation()">
-            @if (stampSearchQuery){
-            <button type="button" class="search-clear-btn" (click)="stampSearchQuery = ''">
-              <mat-icon>close</mat-icon>
-            </button>
-            }
-          </div>
-          <!-- 仮想スクロール ビューポート -->
-          <cdk-virtual-scroll-viewport itemSize="44" minBufferPx="44" maxBufferPx="88" class="stamp-viewport">
-            <div *cdkVirtualFor="let row of stampRows(); trackBy: trackByRow" class="stamp-row">
-              @for (stamp of row; track stamp.id) {
-              <button type="button" class="stamp-item-btn" [title]="':' + stamp.name + ':'"
-                (click)="insertStamp(stamp.name)" (mouseenter)="onStampHover(stamp)">
-                <app-stamp-image [stampId]="stamp.id" [alt]="stamp.name"></app-stamp-image>
-              </button>
-              }
-            </div>
-            @if (stampRows().length === 0){
-            <div class="no-stamps">
-              スタンプが見つかりません
-            </div>
-            }
-          </cdk-virtual-scroll-viewport>
-          <div class="stamp-preview-footer">
-            @if (hoveredStamp) {
-            <img [src]="'/traq-api/stamps/' + hoveredStamp.id + '/image'" [alt]="hoveredStamp.name"
-              class="preview-img" />
-            <span class="preview-name">:{{ hoveredStamp.name }}:</span>
-            }
-          </div>
-        </div>
-        }
       </div>
     </span>
     <span class="buttons-wrapper">

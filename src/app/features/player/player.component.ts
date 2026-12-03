@@ -4,7 +4,6 @@ import {
   ViewChild,
   ElementRef,
   OnInit,
-  computed,
   OnDestroy,
   ChangeDetectorRef,
   AfterViewInit,
@@ -24,8 +23,6 @@ import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatInputModule } from '@angular/material/input';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { ScrollingModule } from '@angular/cdk/scrolling';
-import { FormsModule } from '@angular/forms';
 import { Subscription, Subject, of, forkJoin } from 'rxjs';
 import { debounceTime, distinctUntilChanged, switchMap, catchError } from 'rxjs/operators';
 import { VideoService } from '../../core/services/video.service';
@@ -34,14 +31,17 @@ import { AuthService } from '../../core/services/auth.service';
 import { TagService } from '../../core/services/tag.service';
 import { UserService } from '../../core/services/user.service';
 import { StampService } from '../../core/services/stamp.service';
+import { ReactionService } from '../../core/services/reaction.service';
 import { Video } from '../../core/models/video.model';
 import { Tag } from '../../core/models/tag.model';
 import { Stamp } from '../../core/models/stamp.model';
+import { Reactions } from './reactions';
 import { environment } from '../../../environments/environment';
 import { Comment } from './comment';
 import { EditVideoDialogComponent } from './edit-video-dialog.component';
 import { LinkifyPipe } from '../../shared/pipes/linkify-pipe';
 import { StampImageComponent } from './stamp-image.component';
+import { StampPickerComponent } from './stamp-picker.component';
 import * as Plyr_ from 'plyr';
 import type PlyrType from 'plyr';
 const Plyr = (Plyr_ as any).default || Plyr_;
@@ -59,11 +59,10 @@ type Plyr = PlyrType;
     MatAutocompleteModule,
     MatInputModule,
     MatFormFieldModule,
-    ScrollingModule,
-    FormsModule,
     LinkifyPipe,
     RouterLink,
     StampImageComponent,
+    StampPickerComponent,
     MatSnackBarModule,
   ],
   standalone: true,
@@ -79,6 +78,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('tagActionWrapper') tagActionWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('moreMenuWrapper') moreMenuWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('stampActionWrapper') stampActionWrapperRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('reactionActionWrapper') reactionActionWrapperRef!: ElementRef<HTMLDivElement>;
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -91,19 +91,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private snackBar = inject(MatSnackBar);
   private authService = inject(AuthService);
   private stampService = inject(StampService);
+  private reactionService = inject(ReactionService);
   private hls: Hls | null = null;
   private videoId: string = '';
   private player: Plyr | null = null;
   private viewTimer: any;
   private hasCountedView = false;
   private commentSubscription: Subscription | null = null;
+  private reactionSubscription: Subscription | null = null;
   private ctx!: CanvasRenderingContext2D;
   private animationFrameId: number = 0;
   private comments: Comment[] = [];
+  private reactions: Reactions[] = [];
   private tagSearchSubject = new Subject<string>();
   private userId: string | null = null;
-
-  readonly StampRowNum = 8;
 
   isEmbed = false;
   isLoading = true;
@@ -115,17 +116,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   isCommentVisible = true;
   isMoreMenuOpen = false;
   isStampPickerOpen = false;
+  isReactionPickerOpen = false;
   isLiked = false;
   likeCount = 0;
   userIconUrl: string | null = null;
-  private _stampSearchQuery = signal<string>('');
-  get stampSearchQuery(): string {
-    return this._stampSearchQuery();
-  }
-  set stampSearchQuery(value: string) {
-    this._stampSearchQuery.set(value);
-  }
-  hoveredStamp: Stamp | null = null;
+  defaultReactionStamps: Stamp[] = [
+    { id: 'ea41ed1e-455a-4902-95ad-b1fb39570f72', name: 'amazed_fuzzy' },
+    { id: '1ffcf76f-3d46-4386-9daf-ff9c807127c7', name: 'god' },
+    { id: 'b1f11ef6-d4c5-4a8f-a630-94b7acccb1c0', name: 'iine' },
+    { id: '6c48c755-3d19-4d5e-ae1b-f6f4d1bf7d0a', name: 'person_facepalming' },
+    { id: 'fa5ce69d-b00a-45e6-a516-5f5e1549fbef', name: 'pro' },
+    { id: '551cd654-33ec-4e7d-8d22-ac0fc7f799d4', name: 'star_struck' },
+    { id: '8bfd4032-18d1-477f-894c-08855b46fd2f', name: 'tada' },
+    { id: '6308a443-69f0-45e5-866f-56cc2c93578f', name: 'w' },
+  ];
 
   inputCommentValue = signal<string>('');
 
@@ -167,6 +171,11 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
           });
           this.decideYPosition();
         });
+        this.reactionService.getReactions(this.videoId).subscribe((reactions) => {
+          this.reactions = reactions.map(
+            (r) => new Reactions(r.reaction, r.timestamp, this.stampService),
+          );
+        });
       }
 
       this.startCommentLoop();
@@ -177,6 +186,13 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         const command = msg.command ?? '';
         this.comments.push(new Comment(text, msg.timestamp, command, this.stampService));
         this.decideYPosition();
+      });
+      this.reactionService.connect(this.videoId);
+      this.reactionSubscription = this.reactionService.reactions$.subscribe((msg) => {
+        console.log('Received reaction via WebSocket:', msg);
+        const reaction = msg.reaction ?? '';
+        const timestamp = msg.timestamp ?? 0.0;
+        this.reactions.push(new Reactions(reaction, timestamp, this.stampService));
       });
       // タグのサジェスト機能
       this.tagSearchSubject
@@ -249,6 +265,9 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
 
       this.ctx.clearRect(0, 0, 1920, 1080);
 
+      for (const reaction of this.reactions) {
+        reaction.draw(this.ctx, this.player.currentTime);
+      }
       for (const comment of this.comments) {
         comment.draw(this.ctx, this.player.currentTime);
       }
@@ -675,6 +694,24 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.inputCommentValue.set('');
   }
 
+  sendReaction(stamp: Stamp): void {
+    if (!this.player) {
+      console.warn('Player is not initialized yet. Cannot send comment.');
+      return;
+    }
+    const currentTime = this.player?.currentTime ?? 0;
+    this.reactions.push(new Reactions(stamp.id, currentTime, this.stampService));
+    this.reactionService.postReaction(this.videoId, stamp.id, currentTime).subscribe({
+      next: () => {
+        console.log('Reaction:', stamp.name, 'at', currentTime);
+      },
+      error: (err: any) => {
+        console.error('Failed to post reaction:', err);
+        alert('リアクションの投稿に失敗しました。');
+      },
+    });
+  }
+
   commentSize(): number {
     return this.comments.length;
   }
@@ -700,6 +737,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       const clickedInside = this.stampActionWrapperRef.nativeElement.contains(event.target as Node);
       if (!clickedInside) {
         this.isStampPickerOpen = false;
+      }
+    }
+    // リアクションスタンプピッカーが開いている状態で、ピッカーの外側がクリックされたら閉じる
+    if (this.isReactionPickerOpen && this.reactionActionWrapperRef) {
+      const clickedInside = this.reactionActionWrapperRef.nativeElement.contains(
+        event.target as Node,
+      );
+      if (!clickedInside) {
+        this.isReactionPickerOpen = false;
       }
     }
   }
@@ -856,22 +902,22 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     );
   }
 
-  stampRows = computed(() => {
-    const query = this.stampSearchQuery.trim().toLowerCase();
-    const stamps = this.stampService.getStamps();
-    const filtered = query ? stamps.filter((s) => s.name.toLowerCase().includes(query)) : stamps;
-    const rows: Stamp[][] = [];
-    for (let i = 0; i < filtered.length; i += this.StampRowNum) {
-      rows.push(filtered.slice(i, i + this.StampRowNum));
-    }
-    return rows;
-  });
-
   toggleStampPicker(): void {
     this.isStampPickerOpen = !this.isStampPickerOpen;
     if (this.isStampPickerOpen && this.stampService.getStamps().length === 0) {
       this.stampService.loadStamps().subscribe();
     }
+  }
+
+  toggleReactionPicker(): void {
+    this.isReactionPickerOpen = !this.isReactionPickerOpen;
+    if (this.isReactionPickerOpen && this.stampService.getStamps().length === 0) {
+      this.stampService.loadStamps().subscribe();
+    }
+  }
+
+  onReactionStampSelected(stamp: Stamp): void {
+    this.sendReaction(stamp);
   }
 
   insertStamp(stampName: string): void {
@@ -890,24 +936,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.inputCommentValue.set(input.value);
   }
 
-  getStampImageUrl(stampName: string): string | null {
-    return this.stampService.getStampURL(stampName);
-  }
-
-  onStampHover(stamp: Stamp | null): void {
-    this.hoveredStamp = stamp;
-  }
-
-  trackByRow(index: number, row: Stamp[]): string {
-    return row[0]?.id ?? index.toString();
-  }
-
   ngOnDestroy(): void {
     if (this.hls) {
       this.hls.destroy();
     }
     if (this.commentSubscription) {
       this.commentSubscription.unsubscribe();
+    }
+    if (this.reactionSubscription) {
+      this.reactionSubscription.unsubscribe();
     }
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);

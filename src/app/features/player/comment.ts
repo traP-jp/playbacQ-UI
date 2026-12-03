@@ -160,42 +160,48 @@ export class Comment {
     ctx.textBaseline = 'top';
 
     let drawX = currentX;
+    ctx.save();
+    try {
+      ctx.globalAlpha = 0.95;
 
-    for (const segment of this.commentSegments) {
-      if (segment.type === 'text') {
-        ctx.strokeText(segment.text, drawX, this.y);
-        ctx.fillText(segment.text, drawX, this.y);
-        drawX += ctx.measureText(segment.text).width;
-      } else if (segment.type === 'stamp') {
-        const stampData = this.stampService?.getStampImage(segment.name);
-        let StampSize = this.fontSize;
-        if (segment.effects?.includes('ex-large')) StampSize *= 2.0;
-        if (segment.effects?.includes('large')) StampSize *= 1.5;
-        if (segment.effects?.includes('small')) StampSize *= 0.6;
-        if (stampData?.isAnimated && stampData.frames && stampData.totalDuration) {
-          const now = performance.now();
-          let currentFrameTime = now % stampData.totalDuration;
+      for (const segment of this.commentSegments) {
+        if (segment.type === 'text') {
+          ctx.strokeText(segment.text, drawX, this.y);
+          ctx.fillText(segment.text, drawX, this.y);
+          drawX += ctx.measureText(segment.text).width;
+        } else if (segment.type === 'stamp') {
+          const stampData = this.stampService?.getStampImage(segment.name);
+          let StampSize = this.fontSize;
+          if (segment.effects?.includes('ex-large')) StampSize *= 2.0;
+          if (segment.effects?.includes('large')) StampSize *= 1.5;
+          if (segment.effects?.includes('small')) StampSize *= 0.6;
+          if (stampData?.isAnimated && stampData.frames && stampData.totalDuration) {
+            const now = performance.now();
+            let currentFrameTime = now % stampData.totalDuration;
 
-          let targetBitmap: ImageBitmap = stampData.frames[0].bitmap;
-          for (const frame of stampData.frames) {
-            if (currentFrameTime < frame.delay) {
-              targetBitmap = frame.bitmap;
-              break;
+            let targetBitmap: ImageBitmap = stampData.frames[0].bitmap;
+            for (const frame of stampData.frames) {
+              if (currentFrameTime < frame.delay) {
+                targetBitmap = frame.bitmap;
+                break;
+              }
+              currentFrameTime -= frame.delay;
             }
-            currentFrameTime -= frame.delay;
+            ctx.drawImage(targetBitmap, drawX, this.y, StampSize, StampSize);
+            drawX += StampSize;
+          } else if (stampData?.staticImage && stampData.staticImage.complete) {
+            ctx.drawImage(stampData.staticImage, drawX, this.y, StampSize, StampSize);
+            drawX += StampSize;
+          } else {
+            // 画像がまだ読み込まれていない場合は、プレースホルダーを描画する
+            ctx.fillStyle = '#cccccc';
+            ctx.fillRect(drawX, this.y, StampSize, StampSize);
+            drawX += StampSize;
           }
-          ctx.drawImage(targetBitmap, drawX, this.y, StampSize, StampSize);
-          drawX += StampSize;
-        } else if (stampData?.staticImage && stampData.staticImage.complete) {
-          ctx.drawImage(stampData.staticImage, drawX, this.y, StampSize, StampSize);
-          drawX += StampSize;
-        } else {
-          // 画像がまだ読み込まれていない場合は、プレースホルダーを描画する
-          ctx.fillStyle = '#cccccc';
-          ctx.fillRect(drawX, this.y, StampSize, StampSize);
-          drawX += StampSize;
         }
       }
+    } finally {
+      ctx.restore();
     }
   }
 }

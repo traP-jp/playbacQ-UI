@@ -47,7 +47,10 @@ export class StampService {
   getStampImage(stampName: string): AnimatedStampData | null {
     const stampId = this.stampMap.get(stampName);
     if (!stampId) return null;
+    return this.getStampImageByID(stampId);
+  }
 
+  getStampImageByID(stampId: string): AnimatedStampData | null {
     const cached = this.stampCache.get(stampId);
     if (cached) {
       if (cached.staticImage?.complete && cached.staticImage.naturalWidth === 0) {
