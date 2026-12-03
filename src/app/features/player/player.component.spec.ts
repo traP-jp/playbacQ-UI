@@ -12,8 +12,10 @@ import { CommentService } from '../../core/services/comment.service';
 import { AuthService } from '../../core/services/auth.service';
 import { UserService } from '../../core/services/user.service';
 import { StampService } from '../../core/services/stamp.service';
+import { ReactionService } from '../../core/services/reaction.service';
 import { EditVideoDialogComponent } from './edit-video-dialog.component';
 import { Comment } from './comment';
+import { Reactions } from './reactions';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { By } from '@angular/platform-browser';
@@ -55,9 +57,12 @@ describe('PlayerComponent', () => {
   let authService: AuthService;
   let userService: UserService;
   let stampService: StampService;
+  let reactionService: ReactionService;
   let messagesSubject: Subject<any>;
+  let reactionsSubject: Subject<any>;
   beforeEach(async () => {
     messagesSubject = new Subject<any>();
+    reactionsSubject = new Subject<any>();
     const mockTagService = {
       getTag: vi.fn().mockReturnValue(of([])),
     };
@@ -104,6 +109,13 @@ describe('PlayerComponent', () => {
       getStampURL: vi.fn().mockReturnValue(null),
       getStampBlobUrl: vi.fn().mockReturnValue(of('blob:mock-url')),
     };
+    const mockReactionService = {
+      getReactions: vi.fn().mockReturnValue(of([])),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      postReaction: vi.fn().mockReturnValue(of({})),
+      reactions$: reactionsSubject.asObservable(),
+    };
     const mockMatDialog = {
       open: vi.fn(),
     };
@@ -132,6 +144,7 @@ describe('PlayerComponent', () => {
         { provide: UserService, useValue: mockUserService },
         { provide: AuthService, useValue: mockAuthService },
         { provide: StampService, useValue: mockStampService },
+        { provide: ReactionService, useValue: mockReactionService },
       ],
     }).compileComponents();
 
@@ -142,6 +155,7 @@ describe('PlayerComponent', () => {
     userService = TestBed.inject(UserService);
     authService = TestBed.inject(AuthService);
     stampService = TestBed.inject(StampService);
+    reactionService = TestBed.inject(ReactionService);
 
     component.videoMetadata = {
       video_id: 'ABCD1234',
@@ -968,9 +982,12 @@ describe('PlayerComponent', () => {
     component['ctx'] = mockCtx as any;
     const mockComment1 = { draw: vi.fn() } as any;
     const mockComment2 = { draw: vi.fn() } as any;
+    const mockReaction1 = { draw: vi.fn() } as any;
     component['comments'] = [mockComment1, mockComment2];
+    component['reactions'] = [mockReaction1];
     component.startCommentLoop();
     expect(mockCtx.clearRect).toHaveBeenCalledWith(0, 0, 1920, 1080);
+    expect(mockReaction1.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(mockComment1.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(mockComment2.draw).toHaveBeenCalledWith(mockCtx, 1500);
     expect(window.requestAnimationFrame).toHaveBeenCalled();
@@ -982,6 +999,41 @@ describe('PlayerComponent', () => {
     expect((component as any).comments[0].text).toBe('Real-time Comment');
     expect((component as any).comments[0].timestamp).toBe(123);
     expect((component as any).comments[0].fillColor).toBe('#FF0000');
+  });
+  it('should load reactions in non-embed mode and skip in embed mode', () => {
+    vi.spyOn(component, 'initPlayer').mockImplementation(() => {});
+    vi.spyOn(component, 'startCommentLoop').mockImplementation(() => {});
+    const getReactionsSpy = vi
+      .spyOn(reactionService, 'getReactions')
+      .mockReturnValue(of([{ reaction: 'stamp-1', timestamp: 12.5 }] as any));
+
+    component.ngOnInit();
+
+    expect(getReactionsSpy).toHaveBeenCalledWith('ABCD1234');
+    expect((component as any).reactions.length).toBe(1);
+    expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+    expect((component as any).reactions[0].reaction).toBe('stamp-1');
+    expect((component as any).reactions[0].timestamp).toBe(12.5);
+
+    getReactionsSpy.mockClear();
+    vi.spyOn(component['route'], 'snapshot', 'get').mockReturnValue({
+      data: { embed: true },
+      queryParamMap: { get: () => null },
+    } as any);
+    component.ngOnInit();
+    expect(getReactionsSpy).not.toHaveBeenCalled();
+  });
+  it('should receive reactions in real-time via WebSocket', () => {
+    reactionsSubject.next({ reaction: 'stamp-ws', timestamp: 45.5 });
+    expect((component as any).reactions.length).toBe(1);
+    expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+    expect((component as any).reactions[0].reaction).toBe('stamp-ws');
+    expect((component as any).reactions[0].timestamp).toBe(45.5);
+
+    reactionsSubject.next({});
+    expect((component as any).reactions.length).toBe(2);
+    expect((component as any).reactions[1].reaction).toBe('');
+    expect((component as any).reactions[1].timestamp).toBe(0.0);
   });
   // 再生数カウントテスト
   it('should count view when video is played', async () => {
@@ -1172,6 +1224,73 @@ describe('PlayerComponent', () => {
     component.onReactionStampSelected(stamp);
 
     expect(sendReactionSpy).toHaveBeenCalledWith(stamp);
+  });
+  describe('sendReaction and commentSize', () => {
+    it('should warn and return early in sendReaction when player is not initialized', () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const postReactionSpy = vi.spyOn(reactionService, 'postReaction');
+      (component as any).player = null;
+
+      component.sendReaction({ id: 'stamp-1', name: 'iine' });
+
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        'Player is not initialized yet. Cannot send comment.',
+      );
+      expect(postReactionSpy).not.toHaveBeenCalled();
+      expect((component as any).reactions.length).toBe(0);
+    });
+
+    it('should push reaction and call postReaction when player is initialized', () => {
+      const postReactionSpy = vi
+        .spyOn(reactionService, 'postReaction')
+        .mockReturnValue(of({} as any));
+      const stamp: Stamp = { id: 'stamp-1', name: 'iine' };
+      (component as any).player = { currentTime: 42.5 };
+
+      component.sendReaction(stamp);
+
+      expect((component as any).reactions.length).toBe(1);
+      expect((component as any).reactions[0]).toBeInstanceOf(Reactions);
+      expect((component as any).reactions[0].reaction).toBe('stamp-1');
+      expect((component as any).reactions[0].timestamp).toBe(42.5);
+      expect(postReactionSpy).toHaveBeenCalledWith('ABCD1234', 'stamp-1', 42.5);
+    });
+
+    it('should fallback currentTime to 0 in sendReaction when player.currentTime is undefined', () => {
+      const postReactionSpy = vi
+        .spyOn(reactionService, 'postReaction')
+        .mockReturnValue(of({} as any));
+      (component as any).player = { currentTime: undefined };
+
+      component.sendReaction({ id: 'stamp-2', name: 'pro' });
+
+      expect(postReactionSpy).toHaveBeenCalledWith('ABCD1234', 'stamp-2', 0);
+    });
+
+    it('should alert when postReaction fails', () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      vi.spyOn(reactionService, 'postReaction').mockReturnValue(
+        throwError(() => new Error('Failed to post reaction')),
+      );
+      (component as any).player = { currentTime: 10 };
+
+      component.sendReaction({ id: 'stamp-1', name: 'iine' });
+
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledWith('リアクションの投稿に失敗しました。');
+    });
+
+    it('should return current comments length from commentSize', () => {
+      (component as any).comments = [];
+      expect(component.commentSize()).toBe(0);
+
+      (component as any).comments = [
+        new Comment('c1', 1, '', stampService),
+        new Comment('c2', 2, '', stampService),
+      ];
+      expect(component.commentSize()).toBe(2);
+    });
   });
   it('should insert stamp into comment input when stamp is clicked', () => {
     const commentInputEl = fixture.debugElement.query(By.css('.comment-input'))
@@ -1614,7 +1733,9 @@ describe('PlayerComponent', () => {
 
       it('should clean up subscriptions and timers on destroy', () => {
         const unsubscribeSpy = vi.fn();
+        const reactionUnsubscribeSpy = vi.fn();
         (component as any).commentSubscription = { unsubscribe: unsubscribeSpy };
+        (component as any).reactionSubscription = { unsubscribe: reactionUnsubscribeSpy };
         (component as any).animationFrameId = 12345;
         (component as any).userIconUrl = 'blob:test-icon';
         const cancelAnimationFrameSpy = vi.spyOn(window, 'cancelAnimationFrame');
@@ -1622,6 +1743,7 @@ describe('PlayerComponent', () => {
 
         component.ngOnDestroy();
         expect(unsubscribeSpy).toHaveBeenCalled();
+        expect(reactionUnsubscribeSpy).toHaveBeenCalled();
         expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(12345);
         expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:test-icon');
       });
@@ -1629,6 +1751,7 @@ describe('PlayerComponent', () => {
       it('should handle destroy when all optional resources are null', () => {
         (component as any).hls = null;
         (component as any).commentSubscription = null;
+        (component as any).reactionSubscription = null;
         (component as any).animationFrameId = 0;
         (component as any).userIconUrl = '';
         component.ngOnDestroy();
