@@ -83,6 +83,8 @@ describe('Comment Class', () => {
     let mockCtx: any;
     beforeEach(() => {
       mockCtx = {
+        save: vi.fn(),
+        restore: vi.fn(),
         strokeText: vi.fn(),
         fillText: vi.fn(),
         measureText: vi.fn().mockReturnValue({ width: 50 }),
@@ -108,6 +110,8 @@ describe('Comment Class', () => {
       const comment = new Comment('テスト', 1000, 'red big naka');
       comment.y = 100;
       comment.draw(mockCtx as CanvasRenderingContext2D, 1000);
+      expect(mockCtx.save).toHaveBeenCalledTimes(1);
+      expect(mockCtx.restore).toHaveBeenCalledTimes(1);
       expect(mockCtx.fillStyle).toBe('#FF0000');
       expect(mockCtx.textBaseline).toBe('top');
       expect(mockCtx.strokeText).toHaveBeenCalledWith('テスト', expect.any(Number), 100);

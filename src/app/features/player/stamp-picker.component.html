@@ -1,0 +1,49 @@
+<div class="stamp-picker-popup">
+  <!-- 検索バー -->
+  <div class="stamp-search-bar">
+    <mat-icon class="search-icon">search</mat-icon>
+    <input
+      type="text"
+      class="stamp-search-input"
+      placeholder="スタンプを検索"
+      [(ngModel)]="stampSearchQuery"
+      (click)="$event.stopPropagation()"
+    />
+    @if (stampSearchQuery) {
+      <button type="button" class="search-clear-btn" (click)="stampSearchQuery = ''">
+        <mat-icon>close</mat-icon>
+      </button>
+    }
+  </div>
+  <!-- 仮想スクロール ビューポート -->
+  <cdk-virtual-scroll-viewport itemSize="44" minBufferPx="44" maxBufferPx="88" class="stamp-viewport">
+    <div *cdkVirtualFor="let row of stampRows(); trackBy: trackByRow" class="stamp-row">
+      @for (stamp of row; track stamp.id) {
+        <button
+          type="button"
+          class="stamp-item-btn"
+          [title]="':' + stamp.name + ':'"
+          (click)="selectStamp(stamp)"
+          (mouseenter)="onStampHover(stamp)"
+        >
+          <app-stamp-image [stampId]="stamp.id" [alt]="stamp.name"></app-stamp-image>
+        </button>
+      }
+    </div>
+    @if (stampRows().length === 0) {
+      <div class="no-stamps">
+        スタンプが見つかりません
+      </div>
+    }
+  </cdk-virtual-scroll-viewport>
+  <div class="stamp-preview-footer">
+    @if (hoveredStamp) {
+      <img
+        [src]="'/traq-api/stamps/' + hoveredStamp.id + '/image'"
+        [alt]="hoveredStamp.name"
+        class="preview-img"
+      />
+      <span class="preview-name">:{{ hoveredStamp.name }}:</span>
+    }
+  </div>
+</div>
