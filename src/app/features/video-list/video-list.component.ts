@@ -1,4 +1,4 @@
-import { Component, inject, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
+import { Component, inject, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, ActivatedRoute, Router } from '@angular/router';
 import { DatePipe } from '@angular/common';
 import { MatCardModule } from '@angular/material/card';
@@ -23,6 +23,7 @@ import { Comment } from '../../core/models/video.model';
     MatIconModule,
   ],
   templateUrl: './video-list.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./video-list.component.css'],
 })
 export class VideoListComponent implements OnInit, OnDestroy {

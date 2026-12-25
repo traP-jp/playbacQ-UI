@@ -1,5 +1,6 @@
 import {
   Component,
+  CUSTOM_ELEMENTS_SCHEMA,
   inject,
   ViewChild,
   ElementRef,
@@ -9,6 +10,8 @@ import {
   AfterViewInit,
   HostListener,
   signal,
+  ChangeDetectionStrategy,
+  DOCUMENT,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
@@ -22,6 +25,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatInputModule } from '@angular/material/input';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Subscription, Subject, of, forkJoin } from 'rxjs';
 import { debounceTime, distinctUntilChanged, switchMap, catchError } from 'rxjs/operators';
@@ -42,10 +46,27 @@ import { EditVideoDialogComponent } from './edit-video-dialog.component';
 import { LinkifyPipe } from '../../shared/pipes/linkify-pipe';
 import { StampImageComponent } from './stamp-image.component';
 import { StampPickerComponent } from './stamp-picker.component';
-import * as Plyr_ from 'plyr';
-import type PlyrType from 'plyr';
-const Plyr = (Plyr_ as any).default || Plyr_;
-type Plyr = PlyrType;
+import '@videojs/html/video/player';
+import '@videojs/html/video/skin';
+import '@videojs/html/ui/menu-checkbox-item';
+import '@videojs/html/media/youtube-video';
+import '@videojs/html/i18n/locales/ja/register';
+import type { YouTubeSource } from '@videojs/youtube-video';
+
+export type CommentSortKey = 'timestamp' | 'createdAt';
+export type CommentSortOrder = 'asc' | 'desc';
+
+interface YouTubeEngineLike {
+  unloadModule?: (module: string) => void;
+  setOption?: (module: string, option: string, value: unknown) => void;
+}
+
+interface VideoJsMediaElement extends HTMLElement {
+  currentTime: number;
+  loop: boolean;
+  source?: YouTubeSource | null;
+  engine?: YouTubeEngineLike | null;
+}
 
 @Component({
   selector: 'app-video-player',
@@ -59,6 +80,7 @@ type Plyr = PlyrType;
     MatAutocompleteModule,
     MatInputModule,
     MatFormFieldModule,
+    MatSelectModule,
     LinkifyPipe,
     RouterLink,
     StampImageComponent,
@@ -66,12 +88,15 @@ type Plyr = PlyrType;
     MatSnackBarModule,
   ],
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './player.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./player.component.css'],
 })
 export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
-  @ViewChild('hlsElement', { static: true }) hlsRef!: ElementRef<HTMLVideoElement>;
-  @ViewChild('ytElement', { static: true }) ytRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('hlsElement') hlsRef?: ElementRef<HTMLVideoElement>;
+  @ViewChild('ytElement') ytRef?: ElementRef<VideoJsMediaElement>;
+  @ViewChild('videoContainer') videoContainerRef?: ElementRef<HTMLElement>;
   @ViewChild('commentInput') commentInputRef!: ElementRef<HTMLInputElement>;
   @ViewChild('commandInput') commandInputRef!: ElementRef<HTMLInputElement>;
   @ViewChild('commentCanvas') commentCanvasRef!: ElementRef<HTMLCanvasElement>;
@@ -79,6 +104,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('moreMenuWrapper') moreMenuWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('stampActionWrapper') stampActionWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('reactionActionWrapper') reactionActionWrapperRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('commentListBody') commentListBodyRef?: ElementRef<HTMLDivElement>;
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -92,9 +118,11 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private authService = inject(AuthService);
   private stampService = inject(StampService);
   private reactionService = inject(ReactionService);
+  private document = inject(DOCUMENT);
   private hls: Hls | null = null;
   private videoId: string = '';
-  private player: Plyr | null = null;
+  private player: VideoJsMediaElement | null = null;
+  private playerAbortController: AbortController | null = null;
   private viewTimer: any;
   private hasCountedView = false;
   private commentSubscription: Subscription | null = null;
@@ -105,6 +133,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private reactions: Reactions[] = [];
   private tagSearchSubject = new Subject<string>();
   private userId: string | null = null;
+  private lastAutoScrollKey: string | null = null;
 
   isEmbed = false;
   isLoading = true;
@@ -114,6 +143,16 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   suggestTags: Tag[] = [];
   isTagInputOpen = false;
   isCommentVisible = true;
+  isCommentListOpen = false;
+  isCommentListClosing = false;
+  commentSortKey: CommentSortKey = 'timestamp';
+  commentSortOrder: CommentSortOrder = 'asc';
+  sortedComments: Comment[] = [];
+  activeCommentId: number | null = null;
+  openCommentMenuId: number | null = null;
+  editingCommentId: number | null = null;
+  editingCommentText = '';
+  editingOriginalText = '';
   isMoreMenuOpen = false;
   isStampPickerOpen = false;
   isReactionPickerOpen = false;
@@ -150,6 +189,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
               this.cdr.detectChanges();
             });
           }
+          this.cdr.detectChanges();
           this.initPlayer();
         });
       }
@@ -157,9 +197,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         const token = this.route.snapshot.queryParamMap.get('token') ?? '';
         this.commentService.getEmbedComments(this.videoId, token).subscribe((comments) => {
           comments.map((c) => {
-            this.comments.push(new Comment(c.comment, c.timestamp, c.command, this.stampService));
+            this.comments.push(
+              new Comment(
+                c.comment,
+                c.timestamp,
+                c.command,
+                this.stampService,
+                c.created_at ?? c.created_at,
+                c.user_id ?? c.user_id,
+                c.comment_id,
+              ),
+            );
           });
           this.decideYPosition();
+          this.updateSortedComments();
         });
       } else {
         forkJoin({
@@ -167,9 +218,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
           comments: this.commentService.getComments(this.videoId),
         }).subscribe(({ comments }) => {
           comments.forEach((c) => {
-            this.comments.push(new Comment(c.comment, c.timestamp, c.command, this.stampService));
+            this.comments.push(
+              new Comment(
+                c.comment,
+                c.timestamp,
+                c.command,
+                this.stampService,
+                c.created_at ?? c.created_at,
+                c.user_id ?? c.user_id,
+                c.comment_id,
+              ),
+            );
           });
           this.decideYPosition();
+          this.updateSortedComments();
         });
         this.reactionService.getReactions(this.videoId).subscribe((reactions) => {
           this.reactions = reactions.map(
@@ -184,8 +246,19 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         console.log('Received comment via WebSocket:', msg);
         const text = msg.comment ?? msg.content ?? '';
         const command = msg.command ?? '';
-        this.comments.push(new Comment(text, msg.timestamp, command, this.stampService));
+        this.comments.push(
+          new Comment(
+            text,
+            msg.timestamp,
+            command,
+            this.stampService,
+            msg.createdAt ?? msg.createdAt,
+            msg.userId ?? msg.userId,
+            msg.comment_id,
+          ),
+        );
         this.decideYPosition();
+        this.updateSortedComments();
       });
       this.reactionService.connect(this.videoId);
       this.reactionSubscription = this.reactionService.reactions$.subscribe((msg) => {
@@ -271,6 +344,9 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       for (const comment of this.comments) {
         comment.draw(this.ctx, this.player.currentTime);
       }
+      if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+        this.syncCommentListScroll(this.player.currentTime);
+      }
       // 次のフレームを予約
       this.animationFrameId = requestAnimationFrame(loop);
     };
@@ -279,6 +355,14 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
 
   get isExternalVideo(): boolean {
     return this.videoMetadata != null && this.videoMetadata.type !== 'internal';
+  }
+
+  get thumbnailVttUrl(): string {
+    if (!this.videoId) {
+      return '';
+    }
+    const token = this.route.snapshot.queryParamMap.get('token') ?? '';
+    return `${environment.apiUrl}/${this.isEmbed ? 'unauthApi/embed' : 'api/videos'}/${this.videoId}/vtt?token=${token}`;
   }
 
   initPlayer(): void {
@@ -291,8 +375,19 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     if (isYouTube) {
-      // YouTubeの場合はHLSの初期化をスキップして直接Plyrに任せる
-      this.initPlyr(playerElement);
+      const ytElement = playerElement as VideoJsMediaElement;
+      const origin = this.document.defaultView?.location.origin;
+      ytElement.source = {
+        src: this.videoMetadata?.video_url,
+        engine: {
+          youtube: {
+            rel: 0,
+            iv_load_policy: 3,
+            ...(origin ? { origin } : {}),
+          },
+        },
+      };
+      this.initVideoJs(ytElement);
       return;
     }
 
@@ -312,7 +407,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         video.addEventListener(
           'loadedmetadata',
           () => {
-            this.initPlyr(video);
+            this.initVideoJs(video);
           },
           { once: true },
         );
@@ -368,7 +463,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = manifestUrl;
       video.addEventListener('loadedmetadata', () => {
-        this.initPlyr(video);
+        this.initVideoJs(video);
       });
 
       video.addEventListener('error', (e) => {
@@ -392,130 +487,46 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     }
   }
 
-  initPlyr(video: HTMLElement): void {
-    const token = this.route.snapshot.queryParamMap.get('token') ?? '';
-    this.player = new Plyr(video, {
-      youtube: {
-        cc_load_policy: 1,
-        cc_lang_pref: 'oyoo', // ダミー言語により字幕を非表示にしている
-        rel: 0,
-        iv_load_policy: 3,
-      },
-      captions: { active: false },
-      controls: [
-        'play-large',
-        'play',
-        'progress',
-        'current-time',
-        'mute',
-        'volume',
-        'captions',
-        'settings',
-        'fullscreen',
-      ],
-      settings: ['quality', 'speed'],
-      keyboard: { focused: true, global: true },
-      tooltips: { controls: true, seek: true },
-      storage: { enabled: true, key: 'playbacq-plyr' },
-      speed: { selected: 1, options: [0.5, 1, 1.25, 1.5, 1.75, 2, 3] },
-      previewThumbnails: {
-        enabled: true,
-        src: `${environment.apiUrl}/${this.isEmbed ? 'unauthApi/embed' : 'api/videos'}/${this.videoId}/vtt?token=${token}`,
-      },
-    });
+  initVideoJs(media: VideoJsMediaElement): void {
+    this.playerAbortController?.abort();
+    this.playerAbortController = new AbortController();
+    const { signal } = this.playerAbortController;
 
-    if (this.player !== null) {
+    this.player = media;
+
+    media.addEventListener(
+      'timeupdate',
+      () => {
+        this.syncCommentListScroll(media.currentTime);
+      },
+      { signal },
+    );
+    media.addEventListener(
+      'seeked',
+      () => {
+        this.syncCommentListScroll(media.currentTime, true);
+      },
+      { signal },
+    );
+
+    if (this.isExternalVideo) {
+      const disableYouTubeCaptions = () => {
+        try {
+          media.engine?.unloadModule?.('captions');
+          media.engine?.unloadModule?.('cc');
+          media.engine?.setOption?.('captions', 'track', {});
+        } catch {}
+      };
+      media.addEventListener('loadedmetadata', disableYouTubeCaptions, { signal });
+      media.addEventListener('playing', disableYouTubeCaptions, { signal });
+    }
+
+    if (!this.isEmbed) {
       const countViewTime = Math.min((this.videoMetadata?.duration ?? 0) / 4, 300) * 1000;
-      this.player.on('ready', () => {
-        if (this.isExternalVideo) {
-          try {
-            (this.player as any).embed?.unloadModule('captions');
-            (this.player as any).embed?.unloadModule('cc');
-          } catch (e) {}
-        }
-
-        // Plyrの要素APIを使用して、DOM構造の変更（特にYouTube iframe化）に依存しないようにする
-        const plyrContainer = (this.player as any).elements?.container || video.closest('.plyr');
-        const plyrVideoWrapper =
-          (this.player as any).elements?.wrapper || video.closest('.plyr__video-wrapper');
-
-        if (plyrVideoWrapper && this.commentCanvasRef) {
-          plyrVideoWrapper.appendChild(this.commentCanvasRef.nativeElement);
-        }
-
-        const controls =
-          (this.player as any).elements?.controls ||
-          plyrContainer?.querySelector('.plyr__controls');
-        const settingBtn = controls?.querySelector('[data-plyr="settings"]');
-
-        if (controls && settingBtn) {
-          const toggleBtn = document.createElement('button');
-          toggleBtn.type = 'button';
-          toggleBtn.className = 'plyr__control';
-          toggleBtn.title = 'コメントの表示/非表示';
-          toggleBtn.style.display = 'flex';
-          toggleBtn.style.alignItems = 'center';
-          toggleBtn.style.justifyContent = 'center';
-
-          // 初期アイコン（chat）を設定
-          toggleBtn.innerHTML = '<span class="material-icons" style="font-size: 18px;">chat</span>';
-
-          // コメント表示/非表示ボタンがクリックされた時の処理
-          toggleBtn.addEventListener('click', () => {
-            this.isCommentVisible = !this.isCommentVisible;
-            if (this.commentCanvasRef) {
-              // 元のコメントのopacityが0.9だから、表示時は0.9に戻す
-              this.commentCanvasRef.nativeElement.style.opacity = this.isCommentVisible
-                ? '0.9'
-                : '0';
-            }
-            toggleBtn.innerHTML = this.isCommentVisible
-              ? '<span class="material-icons" style="font-size: 18px;">chat</span>'
-              : '<span class="material-icons" style="font-size: 18px;">speaker_notes_off</span>';
-          });
-          settingBtn.parentNode?.insertBefore(toggleBtn, settingBtn.nextSibling);
-
-          const loopToggleBtn = document.createElement('button');
-          loopToggleBtn.type = 'button';
-          loopToggleBtn.className = 'plyr__control';
-          loopToggleBtn.title = 'ループ再生のON/OFF';
-          loopToggleBtn.style.display = 'flex';
-          loopToggleBtn.style.alignItems = 'center';
-          loopToggleBtn.style.justifyContent = 'center';
-
-          const updateLoopIcon = () => {
-            if (this.player) {
-              loopToggleBtn.innerHTML = this.player.loop
-                ? '<span class="material-icons" style="font-size: 18px; color: var(--plyr-color-main, #00ffa3);">repeat</span>'
-                : '<span class="material-icons" style="font-size: 18px; opacity: 0.6;">repeat</span>';
-            }
-          };
-          updateLoopIcon();
-          loopToggleBtn.addEventListener('click', () => {
-            if (this.player) {
-              this.player.loop = !this.player.loop;
-              updateLoopIcon();
-            }
-          });
-          settingBtn.parentNode?.insertBefore(loopToggleBtn, toggleBtn.nextSibling);
-        }
-
-        this.isLoading = false;
-        this.updateTags();
-        this.cdr.detectChanges();
-      });
-      if (!this.isEmbed) {
-        this.player.on('playing', () => {
-          if (this.isExternalVideo) {
-            try {
-              (this.player as any).embed?.unloadModule('captions');
-              (this.player as any).embed?.unloadModule('cc');
-              (this.player as any).embed?.setOption('captions', 'track', {});
-            } catch (e) {}
-          }
-
+      media.addEventListener(
+        'playing',
+        () => {
           if (!this.hasCountedView) {
-            // 再生が始まったら10秒後にカウントAPIを叩くタイマーをセット！
             this.viewTimer = setTimeout(() => {
               this.videoService.incrementViewCount(this.videoId).subscribe(() => {
                 console.log('View count incremented for video ID:', this.videoId);
@@ -523,12 +534,29 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
               });
             }, countViewTime);
           }
-        });
+        },
+        { signal },
+      );
 
-        // シーク（飛ばし）を検知したらタイマーを潰す
-        this.player.on('seeking', () => clearTimeout(this.viewTimer));
-      }
+      // シーク（飛ばし）を検知したらタイマーを潰す
+      media.addEventListener('seeking', () => clearTimeout(this.viewTimer), { signal });
     }
+
+    this.isLoading = false;
+    this.updateTags();
+    this.cdr.detectChanges();
+  }
+
+  toggleCommentVisibility(): void {
+    this.setCommentVisibility(!this.isCommentVisible);
+  }
+
+  setCommentVisibility(visible: boolean): void {
+    this.isCommentVisible = visible;
+    if (this.commentCanvasRef) {
+      this.commentCanvasRef.nativeElement.style.opacity = this.isCommentVisible ? '0.9' : '0';
+    }
+    this.cdr.detectChanges();
   }
 
   decideYPosition(): void {
@@ -679,10 +707,23 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       return;
     }
     const currentTime = this.player?.currentTime ?? 0;
-    this.comments.push(new Comment(commentText, currentTime, commandText, this.stampService));
+    const newComment = new Comment(
+      commentText,
+      currentTime,
+      commandText,
+      this.stampService,
+      Date.now(),
+      this.userId,
+      null,
+    );
+    this.comments.push(newComment);
     this.decideYPosition();
+    this.updateSortedComments();
     this.commentService.postComment(this.videoId, commentText, currentTime, commandText).subscribe({
-      next: () => {
+      next: (res) => {
+        if (res?.comment_id != null) {
+          newComment.commentId = res.comment_id;
+        }
         console.log('Comment:', commentText, 'at', currentTime, 'with commands:', commandText);
       },
       error: (err: any) => {
@@ -716,6 +757,265 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     return this.comments.length;
   }
 
+  get isAutoScrollEnabled(): boolean {
+    return this.commentSortKey === 'timestamp';
+  }
+
+  formatTimestamp(seconds: number): string {
+    const safeSeconds = !Number.isFinite(seconds) || seconds <= 0 ? 0 : seconds;
+    const totalSeconds = Math.floor(safeSeconds);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const secs = totalSeconds % 60;
+    const mm = String(minutes).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  updateSortedComments(): void {
+    const dir = this.commentSortOrder === 'asc' ? 1 : -1;
+    this.sortedComments = [...this.comments].sort((a, b) => {
+      let diff = 0;
+      if (this.commentSortKey === 'timestamp') {
+        diff = a.timestamp - b.timestamp || a.createdAt - b.createdAt || a.id - b.id;
+      } else {
+        diff = a.createdAt - b.createdAt || a.timestamp - b.timestamp || a.id - b.id;
+      }
+      return diff * dir;
+    });
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  setCommentSortKey(key: CommentSortKey): void {
+    if (this.commentSortKey === key) {
+      return;
+    }
+    this.commentSortKey = key;
+    if (!this.isAutoScrollEnabled) {
+      this.activeCommentId = null;
+    }
+    this.updateSortedComments();
+  }
+
+  toggleCommentSortOrder(): void {
+    this.commentSortOrder = this.commentSortOrder === 'asc' ? 'desc' : 'asc';
+    this.updateSortedComments();
+  }
+
+  setCommentSortOrder(order: CommentSortOrder): void {
+    if (this.commentSortOrder === order) {
+      return;
+    }
+    this.commentSortOrder = order;
+    this.updateSortedComments();
+  }
+
+  toggleCommentList(): void {
+    if (this.isCommentListOpen) {
+      this.isCommentListOpen = false;
+      this.openCommentMenuId = null;
+      this.cancelEditComment();
+      this.lastAutoScrollKey = null;
+      const prefersReducedMotion =
+        this.document.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ?? false;
+      this.isCommentListClosing = !prefersReducedMotion;
+      this.cdr.detectChanges();
+      return;
+    }
+
+    this.isCommentListClosing = false;
+    this.isCommentListOpen = true;
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+    if (this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  isCommentOwner(comment: Comment): boolean {
+    return Boolean(this.userId) && comment.userId === this.userId;
+  }
+
+  toggleCommentMenu(comment: Comment, event: MouseEvent): void {
+    event.stopPropagation();
+    this.openCommentMenuId = this.openCommentMenuId === comment.id ? null : comment.id;
+  }
+
+  deleteComment(comment: Comment): void {
+    this.openCommentMenuId = null;
+    if (comment.commentId === null) {
+      return;
+    }
+    if (!confirm('本当にこのコメントを削除しますか？\nこの操作は取り消せません。')) {
+      return;
+    }
+    this.commentService.deleteComment(this.videoId, comment.commentId).subscribe({
+      next: () => {
+        this.comments = this.comments.filter((c) => c.id !== comment.id);
+        if (this.editingCommentId === comment.id) {
+          this.cancelEditComment();
+        }
+        if (this.activeCommentId === comment.id) {
+          this.activeCommentId = null;
+        }
+        this.decideYPosition();
+        this.updateSortedComments();
+      },
+      error: (err) => {
+        console.error('Failed to delete comment:', err);
+        alert('コメントの削除に失敗しました。');
+      },
+    });
+  }
+
+  startEditComment(comment: Comment): void {
+    this.openCommentMenuId = null;
+    this.editingCommentId = comment.id;
+    this.editingCommentText = comment.text;
+    this.editingOriginalText = comment.text;
+    this.cdr.detectChanges();
+    const input =
+      this.commentListBodyRef?.nativeElement.querySelector<HTMLInputElement>('.comment-edit-input');
+    input?.focus();
+  }
+
+  onEditCommentInput(event: Event): void {
+    this.editingCommentText = (event.target as HTMLInputElement).value;
+  }
+
+  isEditingCommentModified(): boolean {
+    return (
+      this.editingCommentText.trim().length > 0 &&
+      this.editingCommentText.length <= 140 &&
+      this.editingCommentText !== this.editingOriginalText
+    );
+  }
+
+  onEditCommentEnter(event: Event, comment: Comment): void {
+    if ((event as KeyboardEvent).isComposing) {
+      return;
+    }
+    event.preventDefault();
+    this.confirmEditComment(comment);
+  }
+
+  confirmEditComment(comment: Comment): void {
+    if (
+      this.editingCommentId !== comment.id ||
+      !this.isEditingCommentModified() ||
+      comment.commentId === null
+    ) {
+      return;
+    }
+    const editedText = this.editingCommentText;
+    this.commentService.patchComment(this.videoId, comment.commentId, editedText).subscribe({
+      next: () => {
+        comment.updateText(editedText);
+        this.cancelEditComment();
+        this.decideYPosition();
+        this.updateSortedComments();
+      },
+      error: (err) => {
+        console.error('Failed to edit comment:', err);
+        alert('コメントの編集に失敗しました。');
+      },
+    });
+  }
+
+  cancelEditComment(): void {
+    this.editingCommentId = null;
+    this.editingCommentText = '';
+    this.editingOriginalText = '';
+  }
+
+  onCommentListAnimationEnd(event?: Event): void {
+    if (event && event.target !== event.currentTarget) {
+      return;
+    }
+    if (this.isCommentListClosing) {
+      this.isCommentListClosing = false;
+      this.cdr.detectChanges();
+      return;
+    }
+    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  seekToComment(comment: Comment): void {
+    if (!this.player) {
+      return;
+    }
+    this.player.currentTime = Math.max(0, comment.timestamp);
+    this.activeCommentId = comment.id;
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+  }
+
+  syncCommentListScroll(currentTime: number, force = false): void {
+    if (!this.isCommentListOpen || !this.isAutoScrollEnabled) {
+      return;
+    }
+
+    let targetIndex = -1;
+    if (this.commentSortOrder === 'asc') {
+      for (let i = this.sortedComments.length - 1; i >= 0; i--) {
+        if (this.sortedComments[i].timestamp <= currentTime) {
+          targetIndex = i;
+          break;
+        }
+      }
+    } else {
+      for (let i = 0; i < this.sortedComments.length; i++) {
+        if (this.sortedComments[i].timestamp <= currentTime) {
+          targetIndex = i;
+          break;
+        }
+      }
+    }
+
+    const targetComment = targetIndex >= 0 ? this.sortedComments[targetIndex] : null;
+    const nextActiveId = targetComment ? targetComment.id : null;
+    const scrollKey = `${this.commentSortKey}:${this.commentSortOrder}:${nextActiveId ?? 'none'}`;
+    if (!force && scrollKey === this.lastAutoScrollKey) {
+      return;
+    }
+    this.lastAutoScrollKey = scrollKey;
+
+    if (this.activeCommentId !== nextActiveId) {
+      this.activeCommentId = nextActiveId;
+      this.cdr.detectChanges();
+    }
+
+    const container = this.commentListBodyRef?.nativeElement;
+    if (!container) {
+      return;
+    }
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (targetIndex < 0) {
+      container.scrollTop = this.commentSortOrder === 'asc' ? 0 : maxScrollTop;
+      return;
+    }
+    const items = container.querySelectorAll<HTMLElement>('.comment-list-item');
+    const itemEl = items[targetIndex];
+    if (!itemEl) {
+      return;
+    }
+    if (this.commentSortOrder === 'asc') {
+      const desiredTop = itemEl.offsetTop - container.clientHeight + itemEl.offsetHeight;
+      container.scrollTop = Math.max(0, desiredTop);
+    } else {
+      container.scrollTop =
+        maxScrollTop > 0
+          ? Math.min(maxScrollTop, Math.max(0, itemEl.offsetTop))
+          : Math.max(0, itemEl.offsetTop);
+    }
+  }
+
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
     // タグ入力のドロップダウンが開いている状態で、ドロップダウンの外側がクリックされたら閉じる
@@ -746,6 +1046,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       );
       if (!clickedInside) {
         this.isReactionPickerOpen = false;
+      }
+    }
+    // コメント一覧のメニューが開いている状態で、メニューの外側がクリックされたら閉じる
+    if (this.openCommentMenuId !== null) {
+      const clickedInside = Boolean(
+        (event.target as Element | null)?.closest?.('.comment-menu-wrapper'),
+      );
+      if (!clickedInside) {
+        this.openCommentMenuId = null;
       }
     }
   }
@@ -937,6 +1246,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   ngOnDestroy(): void {
+    this.playerAbortController?.abort();
+    clearTimeout(this.viewTimer);
     if (this.hls) {
       this.hls.destroy();
     }

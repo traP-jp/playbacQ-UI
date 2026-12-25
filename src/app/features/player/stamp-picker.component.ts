@@ -1,4 +1,4 @@
-import { Component, EventEmitter, OnInit, Output, computed, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnInit, Output, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ScrollingModule } from '@angular/cdk/scrolling';
 import { MatIcon } from '@angular/material/icon';
@@ -11,6 +11,7 @@ import { StampImageComponent } from './stamp-image.component';
   imports: [FormsModule, ScrollingModule, MatIcon, StampImageComponent],
   standalone: true,
   templateUrl: './stamp-picker.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./stamp-picker.component.css'],
 })
 export class StampPickerComponent implements OnInit {

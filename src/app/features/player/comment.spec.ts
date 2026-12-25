@@ -8,9 +8,49 @@ describe('Comment Class', () => {
     const comment = new Comment('テスト', 1000, '');
 
     expect(comment.timestamp).toBe(1000);
+    expect(comment.text).toBe('テスト');
     expect(comment.position).toBe('naka');
     expect((comment as any).fillColor).toBe('#ffffff');
     expect((comment as any).strokeColor).toBe('#000000');
+  });
+  it('should assign unique monotonic ids and parse createdAt values', () => {
+    vi.useFakeTimers();
+    const fixedNow = Date.UTC(2026, 11, 25, 12, 0, 0);
+    vi.setSystemTime(new Date(fixedNow));
+
+    const c1 = new Comment('a', 1, '', undefined, '2026-01-02T03:04:05Z');
+    const c2 = new Comment('b', 2, '', undefined, '2026-01-02 03:04:06');
+    const c3 = new Comment('c', 3, '', undefined, '2026-01-02T12:04:07+09:00');
+    const c4 = new Comment('d', 4, '', undefined, new Date(1700000000000));
+    const c5 = new Comment('e', 5, '', undefined, new Date('invalid'));
+    const c6 = new Comment('f', 6, '', undefined, 1700000001000);
+    const c7 = new Comment('g', 7, '', undefined, Number.NaN);
+    const c8 = new Comment('h', 8, '', undefined, '   ');
+    const c9 = new Comment('i', 9, '', undefined, 'not-a-date');
+    const c10 = new Comment('j', 10, '');
+
+    expect(c2.id).toBeGreaterThan(c1.id);
+    expect(c1.createdAt).toBe(Date.UTC(2026, 0, 2, 3, 4, 5));
+    expect(c2.createdAt).toBe(Date.UTC(2026, 0, 2, 3, 4, 6));
+    expect(c3.createdAt).toBe(Date.UTC(2026, 0, 2, 3, 4, 7));
+    expect(c4.createdAt).toBe(1700000000000);
+    expect(c5.createdAt).toBe(fixedNow);
+    expect(c6.createdAt).toBe(1700000001000);
+    expect(c7.createdAt).toBe(fixedNow);
+    expect(c8.createdAt).toBe(fixedNow);
+    expect(c9.createdAt).toBe(fixedNow);
+    expect(c10.createdAt).toBe(fixedNow);
+
+    vi.useRealTimers();
+  });
+  it('should initialize userId and commentId with provided or null default values', () => {
+    const withMeta = new Comment('hello', 10, '', undefined, undefined, 'user-1', 42);
+    expect(withMeta.userId).toBe('user-1');
+    expect(withMeta.commentId).toBe(42);
+
+    const withoutMeta = new Comment('world', 20, '');
+    expect(withoutMeta.userId).toBeNull();
+    expect(withoutMeta.commentId).toBeNull();
   });
   it('should analyze correctly the command for position', () => {
     const commentUe = new Comment('テスト', 0, 'ue big');
@@ -274,6 +314,31 @@ describe('Comment Class', () => {
         expect.any(Number),
         30,
         30,
+      );
+    });
+    it('should update text, re-parse segments, recalculate layout, and draw updated text', () => {
+      const comment = new Comment('更新前', 1000, 'red big naka');
+      const initialSpeed = (comment as any).speed;
+      const initialTextXsize = (comment as any).textXsize;
+
+      comment.updateText('更新後の長いコメント');
+      expect(comment.text).toBe('更新後の長いコメント');
+      expect((comment as any).speed).toBeGreaterThan(initialSpeed);
+      expect((comment as any).textXsize).toBeGreaterThan(initialTextXsize);
+      expect((comment as any).fillColor).toBe('#FF0000');
+      expect((comment as any).font).toContain('115px');
+
+      comment.y = 100;
+      comment.draw(mockCtx as CanvasRenderingContext2D, 1000);
+      expect(mockCtx.strokeText).toHaveBeenCalledWith(
+        '更新後の長いコメント',
+        expect.any(Number),
+        100,
+      );
+      expect(mockCtx.fillText).toHaveBeenCalledWith(
+        '更新後の長いコメント',
+        expect.any(Number),
+        100,
       );
     });
     it('should do nothing if segment type is unknown', () => {

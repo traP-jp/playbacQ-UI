@@ -66,4 +66,17 @@ export class CommentService {
       command,
     });
   }
+
+  deleteComment(videoId: string, commentId: number): Observable<any> {
+    return this.http.delete(`${environment.apiUrl}/api/videos/${videoId}/comments`, {
+      body: { comment_id: commentId },
+    });
+  }
+
+  patchComment(videoId: string, commentId: number, content: string): Observable<any> {
+    return this.http.patch(`${environment.apiUrl}/api/videos/${videoId}/comments`, {
+      comment_id: commentId,
+      content,
+    });
+  }
 }

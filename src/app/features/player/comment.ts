@@ -2,39 +2,64 @@ import { parseComment, CommentSegment } from '../../shared/utils/stamp-parser';
 import { StampService } from '../../core/services/stamp.service';
 
 export class Comment {
-  private duration: number;
+  private static nextId = 1;
+  private duration: number = 4000;
   private font = '';
-  private text: string;
-  private fillColor: string;
-  private strokeColor: string;
-  private speed: number;
+  readonly id: number;
+  text: string;
+  private readonly command: string;
+  readonly createdAt: number;
+  readonly userId: string | null;
+  commentId: number | null;
+  private fillColor: string = '#ffffff';
+  private strokeColor: string = '#000000';
+  private speed: number = 480;
   private textXsize: number = 0;
-  private commentSegments: CommentSegment[];
+  private commentSegments: CommentSegment[] = [];
   private fontSize: number = 34;
   position: 'ue' | 'naka' | 'shita' = 'naka';
-  height: number;
+  height: number = 0;
   y: number;
   timestamp: number;
-  appearTime: number;
+  appearTime: number = 0;
 
   constructor(
     text: string = '',
     timestamp: number = 0,
     command: string = '',
     private stampService?: StampService,
+    createdAt?: string | number | Date,
+    userId?: string | null,
+    commentId?: number | null,
   ) {
+    this.id = Comment.nextId++;
     this.timestamp = timestamp;
     this.text = text;
+    this.command = command;
+    this.createdAt = Comment.parseCreatedAt(createdAt);
+    this.userId = userId ?? null;
+    this.commentId = commentId ?? null;
     this.y = 4;
+    this.applyTextAndCommand();
+  }
+
+  updateText(newText: string): void {
+    this.text = newText;
+    this.applyTextAndCommand();
+  }
+
+  private applyTextAndCommand(): void {
     // 参考：3文字=約480px/s
     this.speed = 480;
     this.duration = 4000; // コメントが画面を横切るのにかかる時間（ms）
+    this.fontSize = 34;
     this.font = 'bold 36px sans-serif';
+    this.position = 'naka';
     this.fillColor = '#ffffff';
     this.strokeColor = '#000000';
 
-    const commentLineLength = text.split('\n').length;
-    const cmds = command.toLowerCase().split(/\s+/);
+    const commentLineLength = this.text.split('\n').length;
+    const cmds = this.command.toLowerCase().split(/\s+/);
     let fontName = 'sans-serif';
     for (const cmd of cmds) {
       switch (cmd) {
@@ -113,9 +138,11 @@ export class Comment {
     this.height = this.fontSize * commentLineLength;
     // パース
     if (this.stampService) {
-      this.commentSegments = parseComment(text, (name) => this.stampService!.getStampImage(name));
+      this.commentSegments = parseComment(this.text, (name) =>
+        this.stampService!.getStampImage(name),
+      );
     } else {
-      this.commentSegments = [{ type: 'text', text }];
+      this.commentSegments = [{ type: 'text', text: this.text }];
     }
     // 文字数に応じて横幅を計算
     let textLength = 0;
@@ -203,5 +230,26 @@ export class Comment {
     } finally {
       ctx.restore();
     }
+  }
+
+  private static parseCreatedAt(value?: string | number | Date): number {
+    if (value instanceof Date) {
+      const time = value.getTime();
+      return Number.isNaN(time) ? Date.now() : time;
+    }
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : Date.now();
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return Date.now();
+      }
+      const normalized = trimmed.replace(' ', 'T');
+      const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+      const parsed = new Date(hasTimezone ? normalized : `${normalized}Z`).getTime();
+      return Number.isNaN(parsed) ? Date.now() : parsed;
+    }
+    return Date.now();
   }
 }

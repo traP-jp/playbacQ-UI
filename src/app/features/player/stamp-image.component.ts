@@ -6,6 +6,7 @@ import {
   inject,
   signal,
   SimpleChanges,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { StampService } from '../../core/services/stamp.service';
@@ -14,6 +15,7 @@ import { StampService } from '../../core/services/stamp.service';
   selector: 'app-stamp-image',
   template: `<img [src]="imageUrl() || placeholder" [alt]="alt" [class]="class" />`,
   styleUrl: './player.component.css',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
 })
 export class StampImageComponent implements OnChanges, OnDestroy {
