@@ -4,7 +4,8 @@
       <media-container #videoContainer class="media-skin media-container video-skin vjs-skin" data-theme="default"
         data-preset="video">
         @if (isExternalVideo) {
-        <youtube-video #ytElement playsinline class="video-element vjs-media"></youtube-video>
+        <youtube-video #ytElement playsinline referrerpolicy="strict-origin-when-cross-origin"
+          class="video-element vjs-media"></youtube-video>
         } @else {
         <video #hlsElement crossorigin="anonymous" playsinline class="video-element vjs-media">
           @if (thumbnailVttUrl) {
