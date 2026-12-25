@@ -72,6 +72,7 @@ describe('PlayerComponent', () => {
     const mockCommentService = {
       postComment: vi.fn().mockReturnValue(of({})),
       deleteComment: vi.fn().mockReturnValue(of({})),
+      patchComment: vi.fn().mockReturnValue(of({})),
       connect: vi.fn().mockReturnValue(of({} as any)),
       disconnect: vi.fn(),
       getComments: vi.fn().mockReturnValue(of([])),
@@ -2383,6 +2384,10 @@ describe('PlayerComponent', () => {
       confirmBtn.click();
       fixture.detectChanges();
       expect(component.editingCommentId).toBeNull();
+      expect(c1.text).toBe('updated again');
+      expect(fixture.nativeElement.querySelector('.comment-list-text')?.textContent?.trim()).toBe(
+        'updated again',
+      );
 
       // Escape cancels edit mode
       component.startEditComment(c1);
@@ -2401,6 +2406,80 @@ describe('PlayerComponent', () => {
       expect(component.isCommentListOpen).toBe(false);
       expect(component.openCommentMenuId).toBeNull();
       expect(component.editingCommentId).toBeNull();
+    });
+
+    it('should preserve edited text on async patchComment, update canvas draw, and guard null/error', () => {
+      const c1 = new Comment('before', 10, '', stampService, '2026-01-01T00:00:01Z', 'user', 77);
+      const cNoId = new Comment(
+        'no-id',
+        20,
+        '',
+        stampService,
+        '2026-01-01T00:00:02Z',
+        'user',
+        null,
+      );
+      (component as any).userId = 'user';
+      (component as any).comments = [c1, cNoId];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      // Guard when commentId is null
+      const patchSpy = vi.spyOn(commentService, 'patchComment');
+      component.startEditComment(cNoId);
+      component.editingCommentText = 'edited no id';
+      component.confirmEditComment(cNoId);
+      expect(patchSpy).not.toHaveBeenCalled();
+
+      // Async success preserves text (never empty) and updates rendered segments
+      const patchSubject = new Subject<any>();
+      patchSpy.mockReturnValueOnce(patchSubject.asObservable());
+      component.startEditComment(c1);
+      component.editingCommentText = 'after async edit';
+      component.confirmEditComment(c1);
+      expect(patchSpy).toHaveBeenCalledWith('ABCD1234', 77, 'after async edit');
+      // Still editing until API responds
+      expect(component.editingCommentId).toBe(c1.id);
+
+      patchSubject.next({});
+      patchSubject.complete();
+      fixture.detectChanges();
+
+      expect(component.editingCommentId).toBeNull();
+      expect(c1.text).toBe('after async edit');
+      expect(fixture.nativeElement.querySelector('.comment-list-text')?.textContent?.trim()).toBe(
+        'after async edit',
+      );
+      const mockCtx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        strokeText: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn().mockReturnValue({ width: 50 }),
+      } as unknown as CanvasRenderingContext2D;
+      c1.draw(mockCtx, 10);
+      expect(mockCtx.strokeText).toHaveBeenCalledWith(
+        'after async edit',
+        expect.any(Number),
+        expect.any(Number),
+      );
+      expect(mockCtx.fillText).toHaveBeenCalledWith(
+        'after async edit',
+        expect.any(Number),
+        expect.any(Number),
+      );
+
+      // Error branch alerts and keeps previous comment text
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      patchSpy.mockReturnValueOnce(throwError(() => new Error('Patch failed')));
+      component.startEditComment(c1);
+      component.editingCommentText = 'will fail';
+      component.confirmEditComment(c1);
+      expect(errorSpy).toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledWith('コメントの編集に失敗しました。');
+      expect(c1.text).toBe('after async edit');
     });
 
     it('should assign userId and returned comment_id when sending a comment', () => {

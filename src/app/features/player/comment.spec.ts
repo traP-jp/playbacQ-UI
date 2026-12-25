@@ -316,6 +316,31 @@ describe('Comment Class', () => {
         30,
       );
     });
+    it('should update text, re-parse segments, recalculate layout, and draw updated text', () => {
+      const comment = new Comment('更新前', 1000, 'red big naka');
+      const initialSpeed = (comment as any).speed;
+      const initialTextXsize = (comment as any).textXsize;
+
+      comment.updateText('更新後の長いコメント');
+      expect(comment.text).toBe('更新後の長いコメント');
+      expect((comment as any).speed).toBeGreaterThan(initialSpeed);
+      expect((comment as any).textXsize).toBeGreaterThan(initialTextXsize);
+      expect((comment as any).fillColor).toBe('#FF0000');
+      expect((comment as any).font).toContain('115px');
+
+      comment.y = 100;
+      comment.draw(mockCtx as CanvasRenderingContext2D, 1000);
+      expect(mockCtx.strokeText).toHaveBeenCalledWith(
+        '更新後の長いコメント',
+        expect.any(Number),
+        100,
+      );
+      expect(mockCtx.fillText).toHaveBeenCalledWith(
+        '更新後の長いコメント',
+        expect.any(Number),
+        100,
+      );
+    });
     it('should do nothing if segment type is unknown', () => {
       const mockStampService = {
         stamps: vi.fn().mockReturnValue(new Map([['stamp1', 'id1']])),

@@ -868,9 +868,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.editingCommentText = comment.text;
     this.editingOriginalText = comment.text;
     this.cdr.detectChanges();
-    const input = this.commentListBodyRef?.nativeElement.querySelector<HTMLInputElement>(
-      '.comment-edit-input',
-    );
+    const input =
+      this.commentListBodyRef?.nativeElement.querySelector<HTMLInputElement>('.comment-edit-input');
     input?.focus();
   }
 
@@ -895,11 +894,26 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   confirmEditComment(comment: Comment): void {
-    if (this.editingCommentId !== comment.id || !this.isEditingCommentModified()) {
+    if (
+      this.editingCommentId !== comment.id ||
+      !this.isEditingCommentModified() ||
+      comment.commentId === null
+    ) {
       return;
     }
-    // TODO: コメント編集API実装後に更新処理を追加
-    this.cancelEditComment();
+    const editedText = this.editingCommentText;
+    this.commentService.patchComment(this.videoId, comment.commentId, editedText).subscribe({
+      next: () => {
+        comment.updateText(editedText);
+        this.cancelEditComment();
+        this.decideYPosition();
+        this.updateSortedComments();
+      },
+      error: (err) => {
+        console.error('Failed to edit comment:', err);
+        alert('コメントの編集に失敗しました。');
+      },
+    });
   }
 
   cancelEditComment(): void {

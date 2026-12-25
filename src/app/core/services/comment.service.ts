@@ -72,4 +72,11 @@ export class CommentService {
       body: { comment_id: commentId },
     });
   }
+
+  patchComment(videoId: string, commentId: number, content: string): Observable<any> {
+    return this.http.patch(`${environment.apiUrl}/api/videos/${videoId}/comments`, {
+      comment_id: commentId,
+      content,
+    });
+  }
 }
