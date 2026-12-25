@@ -1,4 +1,4 @@
-import { Component, inject, ViewChild, ChangeDetectorRef, computed, OnInit } from '@angular/core';
+import { Component, inject, ViewChild, ChangeDetectorRef, computed, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { VideoService } from '../../core/services/video.service';
 import { UploadService } from '../../core/services/upload.service';
 import { MatStepperModule, MatStepper } from '@angular/material/stepper';
@@ -47,6 +47,7 @@ import { TraQChannel } from '../../core/models/traQchannel.model';
     MatIcon,
   ],
   templateUrl: './upload.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./upload.component.css'],
 })
 export class UploadComponent implements OnInit {

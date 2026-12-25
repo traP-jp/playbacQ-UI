@@ -9,6 +9,7 @@ import {
   AfterViewInit,
   HostListener,
   signal,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
@@ -67,6 +68,7 @@ type Plyr = PlyrType;
   ],
   standalone: true,
   templateUrl: './player.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./player.component.css'],
 })
 export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {

@@ -6,6 +6,7 @@ import {
   ViewChild,
   ElementRef,
   HostListener,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { UploadComponent } from './features/upload/upload.component';
 import { RouterModule, Router, NavigationEnd } from '@angular/router';
@@ -22,6 +23,7 @@ import { filter } from 'rxjs/operators';
   standalone: true,
   imports: [RouterModule, MatDialogModule, MatButtonModule, MatIconModule],
   templateUrl: './app.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './app.css',
 })
 export class App {
