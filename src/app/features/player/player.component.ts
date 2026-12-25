@@ -377,6 +377,11 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     if (isYouTube) {
       const ytElement = playerElement as VideoJsMediaElement;
       const origin = this.document.defaultView?.location.origin;
+      // @videojs/youtube-video v10.10.0 の #pendingLoad 二重ロード（onReady 後の cueVideoById 再実行）を回避する
+      const iframe = ytElement.shadowRoot?.querySelector('iframe');
+      if (iframe && !iframe.getAttribute('src')) {
+        iframe.setAttribute('src', 'about:blank');
+      }
       ytElement.source = {
         src: this.videoMetadata?.video_url,
         engine: {
@@ -517,8 +522,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
           media.engine?.setOption?.('captions', 'track', {});
         } catch {}
       };
-      media.addEventListener('loadedmetadata', disableYouTubeCaptions, { signal });
-      media.addEventListener('playing', disableYouTubeCaptions, { signal });
+      media.addEventListener('loadedmetadata', disableYouTubeCaptions, { signal, once: true });
+      media.addEventListener('playing', disableYouTubeCaptions, { signal, once: true });
     }
 
     if (!this.isEmbed) {
