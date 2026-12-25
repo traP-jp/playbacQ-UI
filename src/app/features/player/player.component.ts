@@ -11,6 +11,7 @@ import {
   HostListener,
   signal,
   ChangeDetectionStrategy,
+  DOCUMENT,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
@@ -24,6 +25,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatInputModule } from '@angular/material/input';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Subscription, Subject, of, forkJoin } from 'rxjs';
 import { debounceTime, distinctUntilChanged, switchMap, catchError } from 'rxjs/operators';
@@ -51,6 +53,9 @@ import '@videojs/html/media/youtube-video';
 import '@videojs/html/i18n/locales/ja/register';
 import type { YouTubeSource } from '@videojs/youtube-video';
 
+export type CommentSortKey = 'timestamp' | 'createdAt';
+export type CommentSortOrder = 'asc' | 'desc';
+
 interface YouTubeEngineLike {
   unloadModule?: (module: string) => void;
   setOption?: (module: string, option: string, value: unknown) => void;
@@ -75,6 +80,7 @@ interface VideoJsMediaElement extends HTMLElement {
     MatAutocompleteModule,
     MatInputModule,
     MatFormFieldModule,
+    MatSelectModule,
     LinkifyPipe,
     RouterLink,
     StampImageComponent,
@@ -98,6 +104,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('moreMenuWrapper') moreMenuWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('stampActionWrapper') stampActionWrapperRef!: ElementRef<HTMLDivElement>;
   @ViewChild('reactionActionWrapper') reactionActionWrapperRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('commentListBody') commentListBodyRef?: ElementRef<HTMLDivElement>;
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -111,6 +118,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private authService = inject(AuthService);
   private stampService = inject(StampService);
   private reactionService = inject(ReactionService);
+  private document = inject(DOCUMENT);
   private hls: Hls | null = null;
   private videoId: string = '';
   private player: VideoJsMediaElement | null = null;
@@ -125,6 +133,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private reactions: Reactions[] = [];
   private tagSearchSubject = new Subject<string>();
   private userId: string | null = null;
+  private lastAutoScrollKey: string | null = null;
 
   isEmbed = false;
   isLoading = true;
@@ -134,6 +143,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   suggestTags: Tag[] = [];
   isTagInputOpen = false;
   isCommentVisible = true;
+  isCommentListOpen = false;
+  commentSortKey: CommentSortKey = 'timestamp';
+  commentSortOrder: CommentSortOrder = 'asc';
+  sortedComments: Comment[] = [];
+  activeCommentId: number | null = null;
+  openCommentMenuId: number | null = null;
+  editingCommentId: number | null = null;
+  editingCommentText = '';
+  editingOriginalText = '';
   isMoreMenuOpen = false;
   isStampPickerOpen = false;
   isReactionPickerOpen = false;
@@ -178,9 +196,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         const token = this.route.snapshot.queryParamMap.get('token') ?? '';
         this.commentService.getEmbedComments(this.videoId, token).subscribe((comments) => {
           comments.map((c) => {
-            this.comments.push(new Comment(c.comment, c.timestamp, c.command, this.stampService));
+            this.comments.push(
+              new Comment(
+                c.comment,
+                c.timestamp,
+                c.command,
+                this.stampService,
+                c.createdAt ?? c.createdAt,
+                c.userId ?? c.userId,
+                c.comment_id,
+              ),
+            );
           });
           this.decideYPosition();
+          this.updateSortedComments();
         });
       } else {
         forkJoin({
@@ -188,9 +217,20 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
           comments: this.commentService.getComments(this.videoId),
         }).subscribe(({ comments }) => {
           comments.forEach((c) => {
-            this.comments.push(new Comment(c.comment, c.timestamp, c.command, this.stampService));
+            this.comments.push(
+              new Comment(
+                c.comment,
+                c.timestamp,
+                c.command,
+                this.stampService,
+                c.createdAt ?? c.createdAt,
+                c.userId ?? c.userId,
+                c.comment_id,
+              ),
+            );
           });
           this.decideYPosition();
+          this.updateSortedComments();
         });
         this.reactionService.getReactions(this.videoId).subscribe((reactions) => {
           this.reactions = reactions.map(
@@ -205,8 +245,19 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         console.log('Received comment via WebSocket:', msg);
         const text = msg.comment ?? msg.content ?? '';
         const command = msg.command ?? '';
-        this.comments.push(new Comment(text, msg.timestamp, command, this.stampService));
+        this.comments.push(
+          new Comment(
+            text,
+            msg.timestamp,
+            command,
+            this.stampService,
+            msg.createdAt ?? msg.createdAt,
+            msg.userId ?? msg.userId,
+            msg.comment_id,
+          ),
+        );
         this.decideYPosition();
+        this.updateSortedComments();
       });
       this.reactionService.connect(this.videoId);
       this.reactionSubscription = this.reactionService.reactions$.subscribe((msg) => {
@@ -292,6 +343,9 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       for (const comment of this.comments) {
         comment.draw(this.ctx, this.player.currentTime);
       }
+      if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+        this.syncCommentListScroll(this.player.currentTime);
+      }
       // 次のフレームを予約
       this.animationFrameId = requestAnimationFrame(loop);
     };
@@ -321,7 +375,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
 
     if (isYouTube) {
       const ytElement = playerElement as VideoJsMediaElement;
-      const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const origin = this.document.defaultView?.location.origin;
       ytElement.source = {
         src: this.videoMetadata?.video_url,
         engine: {
@@ -438,6 +492,21 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     const { signal } = this.playerAbortController;
 
     this.player = media;
+
+    media.addEventListener(
+      'timeupdate',
+      () => {
+        this.syncCommentListScroll(media.currentTime);
+      },
+      { signal },
+    );
+    media.addEventListener(
+      'seeked',
+      () => {
+        this.syncCommentListScroll(media.currentTime, true);
+      },
+      { signal },
+    );
 
     if (this.isExternalVideo) {
       const disableYouTubeCaptions = () => {
@@ -637,10 +706,23 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       return;
     }
     const currentTime = this.player?.currentTime ?? 0;
-    this.comments.push(new Comment(commentText, currentTime, commandText, this.stampService));
+    const newComment = new Comment(
+      commentText,
+      currentTime,
+      commandText,
+      this.stampService,
+      Date.now(),
+      this.userId,
+      null,
+    );
+    this.comments.push(newComment);
     this.decideYPosition();
+    this.updateSortedComments();
     this.commentService.postComment(this.videoId, commentText, currentTime, commandText).subscribe({
-      next: () => {
+      next: (res) => {
+        if (res?.comment_id != null) {
+          newComment.commentId = res.comment_id;
+        }
         console.log('Comment:', commentText, 'at', currentTime, 'with commands:', commandText);
       },
       error: (err: any) => {
@@ -674,6 +756,234 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     return this.comments.length;
   }
 
+  get isAutoScrollEnabled(): boolean {
+    return this.commentSortKey === 'timestamp';
+  }
+
+  formatTimestamp(seconds: number): string {
+    const safeSeconds = !Number.isFinite(seconds) || seconds <= 0 ? 0 : seconds;
+    const totalSeconds = Math.floor(safeSeconds);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const secs = totalSeconds % 60;
+    const mm = String(minutes).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  updateSortedComments(): void {
+    const dir = this.commentSortOrder === 'asc' ? 1 : -1;
+    this.sortedComments = [...this.comments].sort((a, b) => {
+      let diff = 0;
+      if (this.commentSortKey === 'timestamp') {
+        diff = a.timestamp - b.timestamp || a.createdAt - b.createdAt || a.id - b.id;
+      } else {
+        diff = a.createdAt - b.createdAt || a.timestamp - b.timestamp || a.id - b.id;
+      }
+      return diff * dir;
+    });
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  setCommentSortKey(key: CommentSortKey): void {
+    if (this.commentSortKey === key) {
+      return;
+    }
+    this.commentSortKey = key;
+    if (!this.isAutoScrollEnabled) {
+      this.activeCommentId = null;
+    }
+    this.updateSortedComments();
+  }
+
+  toggleCommentSortOrder(): void {
+    this.commentSortOrder = this.commentSortOrder === 'asc' ? 'desc' : 'asc';
+    this.updateSortedComments();
+  }
+
+  setCommentSortOrder(order: CommentSortOrder): void {
+    if (this.commentSortOrder === order) {
+      return;
+    }
+    this.commentSortOrder = order;
+    this.updateSortedComments();
+  }
+
+  toggleCommentList(): void {
+    this.isCommentListOpen = !this.isCommentListOpen;
+    if (!this.isCommentListOpen) {
+      this.openCommentMenuId = null;
+      this.cancelEditComment();
+    }
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  isCommentOwner(comment: Comment): boolean {
+    return Boolean(this.userId) && comment.userId === this.userId;
+  }
+
+  toggleCommentMenu(comment: Comment, event: MouseEvent): void {
+    event.stopPropagation();
+    this.openCommentMenuId = this.openCommentMenuId === comment.id ? null : comment.id;
+  }
+
+  deleteComment(comment: Comment): void {
+    this.openCommentMenuId = null;
+    if (comment.commentId === null) {
+      return;
+    }
+    if (!confirm('本当にこのコメントを削除しますか？\nこの操作は取り消せません。')) {
+      return;
+    }
+    this.commentService.deleteComment(this.videoId, comment.commentId).subscribe({
+      next: () => {
+        this.comments = this.comments.filter((c) => c.id !== comment.id);
+        if (this.editingCommentId === comment.id) {
+          this.cancelEditComment();
+        }
+        if (this.activeCommentId === comment.id) {
+          this.activeCommentId = null;
+        }
+        this.decideYPosition();
+        this.updateSortedComments();
+      },
+      error: (err) => {
+        console.error('Failed to delete comment:', err);
+        alert('コメントの削除に失敗しました。');
+      },
+    });
+  }
+
+  startEditComment(comment: Comment): void {
+    this.openCommentMenuId = null;
+    this.editingCommentId = comment.id;
+    this.editingCommentText = comment.text;
+    this.editingOriginalText = comment.text;
+    this.cdr.detectChanges();
+    const input = this.commentListBodyRef?.nativeElement.querySelector<HTMLInputElement>(
+      '.comment-edit-input',
+    );
+    input?.focus();
+  }
+
+  onEditCommentInput(event: Event): void {
+    this.editingCommentText = (event.target as HTMLInputElement).value;
+  }
+
+  isEditingCommentModified(): boolean {
+    return (
+      this.editingCommentText.trim().length > 0 &&
+      this.editingCommentText.length <= 140 &&
+      this.editingCommentText !== this.editingOriginalText
+    );
+  }
+
+  onEditCommentEnter(event: Event, comment: Comment): void {
+    if ((event as KeyboardEvent).isComposing) {
+      return;
+    }
+    event.preventDefault();
+    this.confirmEditComment(comment);
+  }
+
+  confirmEditComment(comment: Comment): void {
+    if (this.editingCommentId !== comment.id || !this.isEditingCommentModified()) {
+      return;
+    }
+    // TODO: コメント編集API実装後に更新処理を追加
+    this.cancelEditComment();
+  }
+
+  cancelEditComment(): void {
+    this.editingCommentId = null;
+    this.editingCommentText = '';
+    this.editingOriginalText = '';
+  }
+
+  onCommentListAnimationEnd(): void {
+    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+      this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
+    }
+  }
+
+  seekToComment(comment: Comment): void {
+    if (!this.player) {
+      return;
+    }
+    this.player.currentTime = Math.max(0, comment.timestamp);
+    this.activeCommentId = comment.id;
+    this.lastAutoScrollKey = null;
+    this.cdr.detectChanges();
+  }
+
+  syncCommentListScroll(currentTime: number, force = false): void {
+    if (!this.isCommentListOpen || !this.isAutoScrollEnabled) {
+      return;
+    }
+
+    let targetIndex = -1;
+    if (this.commentSortOrder === 'asc') {
+      for (let i = this.sortedComments.length - 1; i >= 0; i--) {
+        if (this.sortedComments[i].timestamp <= currentTime) {
+          targetIndex = i;
+          break;
+        }
+      }
+    } else {
+      for (let i = 0; i < this.sortedComments.length; i++) {
+        if (this.sortedComments[i].timestamp <= currentTime) {
+          targetIndex = i;
+          break;
+        }
+      }
+    }
+
+    const targetComment = targetIndex >= 0 ? this.sortedComments[targetIndex] : null;
+    const nextActiveId = targetComment ? targetComment.id : null;
+    const scrollKey = `${this.commentSortKey}:${this.commentSortOrder}:${nextActiveId ?? 'none'}`;
+    if (!force && scrollKey === this.lastAutoScrollKey) {
+      return;
+    }
+    this.lastAutoScrollKey = scrollKey;
+
+    if (this.activeCommentId !== nextActiveId) {
+      this.activeCommentId = nextActiveId;
+      this.cdr.detectChanges();
+    }
+
+    const container = this.commentListBodyRef?.nativeElement;
+    if (!container) {
+      return;
+    }
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (targetIndex < 0) {
+      container.scrollTop = this.commentSortOrder === 'asc' ? 0 : maxScrollTop;
+      return;
+    }
+    const items = container.querySelectorAll<HTMLElement>('.comment-list-item');
+    const itemEl = items[targetIndex];
+    if (!itemEl) {
+      return;
+    }
+    if (this.commentSortOrder === 'asc') {
+      const desiredTop = itemEl.offsetTop - container.clientHeight + itemEl.offsetHeight;
+      container.scrollTop = Math.max(0, desiredTop);
+    } else {
+      container.scrollTop =
+        maxScrollTop > 0
+          ? Math.min(maxScrollTop, Math.max(0, itemEl.offsetTop))
+          : Math.max(0, itemEl.offsetTop);
+    }
+  }
+
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
     // タグ入力のドロップダウンが開いている状態で、ドロップダウンの外側がクリックされたら閉じる
@@ -704,6 +1014,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       );
       if (!clickedInside) {
         this.isReactionPickerOpen = false;
+      }
+    }
+    // コメント一覧のメニューが開いている状態で、メニューの外側がクリックされたら閉じる
+    if (this.openCommentMenuId !== null) {
+      const clickedInside = Boolean(
+        (event.target as Element | null)?.closest?.('.comment-menu-wrapper'),
+      );
+      if (!clickedInside) {
+        this.openCommentMenuId = null;
       }
     }
   }

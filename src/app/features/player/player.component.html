@@ -1,4 +1,4 @@
-<div class="player-container">
+<div class="player-container" [class.is-embed]="isEmbed" [class.comment-list-open]="!isEmbed && isCommentListOpen">
   <div [class.video-wrapper]="!isEmbed" [class.is-loading]="isLoading" [class.embed-mode]="isEmbed">
     <video-player class="vjs-player">
       <media-container #videoContainer class="media-skin media-container video-skin vjs-skin" data-theme="default"
@@ -582,6 +582,106 @@
       }
     </span>
   </div>
+
+  <aside class="comment-list-slot" aria-label="コメント一覧">
+    <div class="comment-list-drawer">
+      <button type="button" class="comment-list-toggle-bar" [class.open]="isCommentListOpen"
+        (click)="toggleCommentList()"
+        [title]="isCommentListOpen ? 'コメント一覧を閉じる' : 'コメント一覧を表示'"
+        [attr.aria-label]="isCommentListOpen ? 'コメント一覧を閉じる' : 'コメント一覧を表示'"
+        [attr.aria-expanded]="isCommentListOpen">
+        <span>コメント一覧表示</span>
+        <mat-icon class="comment-list-toggle-chevron" aria-hidden="true">{{ isCommentListOpen ? 'expand_less' : 'expand_more' }}</mat-icon>
+      </button>
+      @if (isCommentListOpen) {
+      <div class="comment-list-panel" (animationend)="onCommentListAnimationEnd()">
+        <div class="comment-list-controls">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="comment-sort-select">
+          <mat-select [value]="commentSortKey" (selectionChange)="setCommentSortKey($event.value)"
+            aria-label="並び替え基準">
+            <mat-option value="timestamp">再生時間</mat-option>
+            <mat-option value="createdAt">投稿日時</mat-option>
+          </mat-select>
+        </mat-form-field>
+        <button type="button" class="sort-order-btn" (click)="toggleCommentSortOrder()"
+          [title]="commentSortOrder === 'asc' ? '昇順（クリックで降順）' : '降順（クリックで昇順）'"
+          [attr.aria-label]="commentSortOrder === 'asc' ? '現在昇順、降順に切り替え' : '現在降順、昇順に切り替え'">
+          <svg class="sort-arrow sort-arrow-asc" [class.active]="commentSortOrder === 'asc'" viewBox="0 0 14 20"
+            width="14" height="20" fill="none" aria-hidden="true">
+            <path d="M7 17V3M2.5 7.5L7 3l4.5 4.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </svg>
+          <svg class="sort-arrow sort-arrow-desc" [class.active]="commentSortOrder === 'desc'" viewBox="0 0 14 20"
+            width="14" height="20" fill="none" aria-hidden="true">
+            <path d="M7 3v14M2.5 12.5L7 17l4.5-4.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+      <div class="comment-list-columns" aria-hidden="true">
+        <span>コメント</span>
+        <span>再生時間</span>
+      </div>
+      <div class="comment-list-body" #commentListBody>
+        @if (sortedComments.length === 0) {
+        <div class="comment-list-empty">コメントはまだありません</div>
+        } @else {
+        @for (item of sortedComments; track item.id) {
+        <div class="comment-list-row" [class.active]="item.id === activeCommentId"
+          [class.editing]="editingCommentId === item.id">
+          @if (editingCommentId === item.id) {
+          <div class="comment-edit-container">
+            <input type="text" class="comment-edit-input" [value]="editingCommentText" maxlength="140"
+              aria-label="コメントを編集"
+              (input)="onEditCommentInput($event)"
+              (keydown.enter)="onEditCommentEnter($event, item)"
+              (keydown.escape)="cancelEditComment()" />
+            @if (isEditingCommentModified()) {
+            <button type="button" class="comment-edit-confirm-btn" (click)="confirmEditComment(item)"
+              title="変更を確定" aria-label="変更を確定">
+              <mat-icon>check</mat-icon>
+            </button>
+            }
+            <span class="comment-list-time">{{ formatTimestamp(item.timestamp) }}</span>
+          </div>
+          } @else {
+          <button type="button" class="comment-list-item" [class.active]="item.id === activeCommentId"
+            (click)="seekToComment(item)">
+            <span class="comment-list-text">{{ item.text }}</span>
+            <span class="comment-list-time">{{ formatTimestamp(item.timestamp) }}</span>
+          </button>
+          }
+          <div class="comment-menu-slot">
+            @if (editingCommentId !== item.id && isCommentOwner(item)) {
+            <div class="comment-menu-wrapper" (click)="$event.stopPropagation()">
+              <button type="button" class="comment-more-options-btn"
+                (click)="toggleCommentMenu(item, $event)" title="コメントのオプション"
+                aria-label="コメントのオプション" [attr.aria-expanded]="openCommentMenuId === item.id">
+                <mat-icon>more_horiz</mat-icon>
+              </button>
+              @if (openCommentMenuId === item.id) {
+              <div class="comment-more-popup">
+                <button type="button" class="delete-comment-btn" (click)="deleteComment(item)">
+                  <mat-icon>delete</mat-icon>
+                  <span>コメントを削除</span>
+                </button>
+                <button type="button" class="edit-comment-btn" (click)="startEditComment(item)">
+                  <mat-icon>edit</mat-icon>
+                  <span>コメントを編集</span>
+                </button>
+              </div>
+              }
+            </div>
+            }
+          </div>
+        </div>
+        }
+        }
+        </div>
+      </div>
+      }
+    </div>
+  </aside>
 
   @if (videoMetadata) {
   <mat-card class="metadata-card">

@@ -71,6 +71,7 @@ describe('PlayerComponent', () => {
     };
     const mockCommentService = {
       postComment: vi.fn().mockReturnValue(of({})),
+      deleteComment: vi.fn().mockReturnValue(of({})),
       connect: vi.fn().mockReturnValue(of({} as any)),
       disconnect: vi.fn(),
       getComments: vi.fn().mockReturnValue(of([])),
@@ -1763,6 +1764,785 @@ describe('PlayerComponent', () => {
         Object.defineProperty(video, 'error', { value: { code: 2 }, configurable: true });
         video.onerror?.(new Event('error'));
       });
+    });
+  });
+
+  describe('Comment list feature', () => {
+    it('should be closed by default with timestamp asc sort and auto-scroll enabled', () => {
+      expect(component.isCommentListOpen).toBe(false);
+      expect(component.commentSortKey).toBe('timestamp');
+      expect(component.commentSortOrder).toBe('asc');
+      expect(component.isAutoScrollEnabled).toBe(true);
+      expect(fixture.nativeElement.querySelector('.comment-list-panel')).toBeNull();
+      expect(
+        fixture.nativeElement
+          .querySelector('.player-container')
+          .classList.contains('comment-list-open'),
+      ).toBe(false);
+    });
+
+    it('should open and close comment list via unified downward toggle bar without close button', () => {
+      // Legacy PC side toggle and close button must not be rendered
+      expect(fixture.nativeElement.querySelector('.comment-list-toggle-btn')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.comment-list-pc-toggle-bar')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.comment-list-close-btn')).toBeNull();
+
+      const toggleBar = fixture.nativeElement.querySelector(
+        '.comment-list-toggle-bar',
+      ) as HTMLButtonElement;
+      expect(toggleBar).toBeTruthy();
+      expect(toggleBar.textContent).toContain('コメント一覧表示');
+      expect(
+        toggleBar.querySelector('.comment-list-toggle-chevron')?.textContent?.trim(),
+      ).toBe('expand_more');
+      expect(toggleBar.classList.contains('open')).toBe(false);
+
+      // Click to expand downward
+      toggleBar.click();
+      fixture.detectChanges();
+      expect(component.isCommentListOpen).toBe(true);
+      expect(fixture.nativeElement.querySelector('.comment-list-panel')).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('.comment-list-close-btn')).toBeNull();
+      expect(toggleBar.classList.contains('open')).toBe(true);
+      expect(
+        toggleBar.querySelector('.comment-list-toggle-chevron')?.textContent?.trim(),
+      ).toBe('expand_less');
+      expect(
+        fixture.nativeElement
+          .querySelector('.player-container')
+          .classList.contains('comment-list-open'),
+      ).toBe(true);
+      expect(fixture.nativeElement.querySelector('.comment-list-empty')?.textContent?.trim()).toBe(
+        'コメントはまだありません',
+      );
+
+      // Click again to collapse
+      toggleBar.click();
+      fixture.detectChanges();
+      expect(component.isCommentListOpen).toBe(false);
+      expect(fixture.nativeElement.querySelector('.comment-list-panel')).toBeNull();
+      expect(toggleBar.classList.contains('open')).toBe(false);
+      expect(
+        toggleBar.querySelector('.comment-list-toggle-chevron')?.textContent?.trim(),
+      ).toBe('expand_more');
+    });
+
+    it('should render mat-select sort control and borderless SVG arrow-only order toggle button', () => {
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const matSelectDe = fixture.debugElement.query(By.css('.comment-sort-select mat-select'));
+      expect(matSelectDe).toBeTruthy();
+
+      const sortOrderBtn = fixture.nativeElement.querySelector(
+        '.sort-order-btn',
+      ) as HTMLButtonElement;
+      const ascArrow = sortOrderBtn.querySelector('svg.sort-arrow-asc') as SVGElement;
+      const descArrow = sortOrderBtn.querySelector('svg.sort-arrow-desc') as SVGElement;
+
+      expect(ascArrow).toBeTruthy();
+      expect(descArrow).toBeTruthy();
+      expect(sortOrderBtn.textContent?.trim()).toBe('');
+      expect(ascArrow.classList.contains('active')).toBe(true);
+      expect(descArrow.classList.contains('active')).toBe(false);
+
+      sortOrderBtn.click();
+      fixture.detectChanges();
+      expect(component.commentSortOrder).toBe('desc');
+      expect(ascArrow.classList.contains('active')).toBe(false);
+      expect(descArrow.classList.contains('active')).toBe(true);
+
+      const setSortKeySpy = vi.spyOn(component, 'setCommentSortKey');
+      matSelectDe.triggerEventHandler('selectionChange', { value: 'createdAt' });
+      fixture.detectChanges();
+      expect(setSortKeySpy).toHaveBeenCalledWith('createdAt');
+      expect(component.commentSortKey).toBe('createdAt');
+      expect(component.isAutoScrollEnabled).toBe(false);
+    });
+
+    it('should format timestamps properly including edge cases', () => {
+      expect(component.formatTimestamp(0)).toBe('00:00');
+      expect(component.formatTimestamp(-5)).toBe('00:00');
+      expect(component.formatTimestamp(Number.NaN)).toBe('00:00');
+      expect(component.formatTimestamp(5.9)).toBe('00:05');
+      expect(component.formatTimestamp(65)).toBe('01:05');
+      expect(component.formatTimestamp(3665)).toBe('1:01:05');
+    });
+
+    it('should render only comment content and playback time in each row', () => {
+      const c1 = new Comment('最初のコメント', 5, 'red', stampService, '2026-01-01T00:00:02Z');
+      const c2 = new Comment('次のコメント', 65, 'blue', stampService, '2026-01-01T00:00:01Z');
+      (component as any).comments = [c2, c1];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const items = Array.from(
+        fixture.nativeElement.querySelectorAll('.comment-list-item'),
+      ) as HTMLButtonElement[];
+      expect(items.length).toBe(2);
+      expect(items[0].children.length).toBe(2);
+      expect(items[0].querySelector('.comment-list-text')?.textContent?.trim()).toBe(
+        '最初のコメント',
+      );
+      expect(items[0].querySelector('.comment-list-time')?.textContent?.trim()).toBe('00:05');
+      expect(items[1].children.length).toBe(2);
+      expect(items[1].querySelector('.comment-list-text')?.textContent?.trim()).toBe(
+        '次のコメント',
+      );
+      expect(items[1].querySelector('.comment-list-time')?.textContent?.trim()).toBe('01:05');
+    });
+
+    it('should seek video to clicked comment timestamp and guard null player / negative time', () => {
+      const c1 = new Comment('jump here', 42.5, '', stampService, '2026-01-01T00:00:01Z');
+      const cNeg = new Comment('negative', -3, '', stampService, '2026-01-01T00:00:02Z');
+      (component as any).comments = [c1, cNeg];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      // Guard when player is null
+      (component as any).player = null;
+      component.seekToComment(c1);
+      expect(component.activeCommentId).not.toBe(c1.id);
+
+      const mockPlayer = { currentTime: 0 } as any;
+      (component as any).player = mockPlayer;
+
+      const items = Array.from(
+        fixture.nativeElement.querySelectorAll('.comment-list-item'),
+      ) as HTMLButtonElement[];
+      // sortedComments: [cNeg (-3), c1 (42.5)]
+      items[1].click();
+      expect(mockPlayer.currentTime).toBe(42.5);
+      expect(component.activeCommentId).toBe(c1.id);
+
+      items[0].click();
+      expect(mockPlayer.currentTime).toBe(0);
+      expect(component.activeCommentId).toBe(cNeg.id);
+    });
+
+    it('should sort by timestamp and createdAt in both asc and desc orders with tie-breakers', () => {
+      const cA = new Comment('A', 20, '', stampService, '2026-01-01T00:00:03Z');
+      const cB = new Comment('B', 10, '', stampService, '2026-01-01T00:00:02Z');
+      const cC = new Comment('C', 10, '', stampService, '2026-01-01T00:00:01Z');
+      const cD = new Comment('D', 10, '', stampService, '2026-01-01T00:00:01Z');
+      (component as any).comments = [cA, cB, cD, cC];
+      component.updateSortedComments();
+
+      // Default: timestamp asc, tie-break createdAt asc, id asc
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['C', 'D', 'B', 'A']);
+
+      // Setting same key/order should be no-op
+      component.setCommentSortKey('timestamp');
+      component.setCommentSortOrder('asc');
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['C', 'D', 'B', 'A']);
+
+      // Toggle order -> timestamp desc
+      component.toggleCommentSortOrder();
+      expect(component.commentSortOrder).toBe('desc');
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['A', 'B', 'D', 'C']);
+
+      // Switch to createdAt (still desc) -> auto-scroll disabled
+      component.setCommentSortKey('createdAt');
+      expect(component.commentSortKey).toBe('createdAt');
+      expect(component.isAutoScrollEnabled).toBe(false);
+      expect(component.activeCommentId).toBeNull();
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['A', 'B', 'D', 'C']);
+
+      // createdAt asc via setCommentSortOrder
+      component.setCommentSortOrder('asc');
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['C', 'D', 'B', 'A']);
+
+      // Verify tie-breaking for createdAt with same timestamp and createdAt
+      const cE = new Comment('E', 5, '', stampService, '2026-01-01T00:00:01Z');
+      const cF = new Comment('F', 5, '', stampService, '2026-01-01T00:00:01Z');
+      (component as any).comments = [cF, cC, cE];
+      component.updateSortedComments();
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['E', 'F', 'C']);
+
+      // Switch back to timestamp -> auto-scroll re-enabled
+      component.setCommentSortKey('timestamp');
+      expect(component.isAutoScrollEnabled).toBe(true);
+    });
+
+    it('should update sortedComments when receiving WebSocket comment or sending comment', () => {
+      const mockPlayer = { currentTime: 5 } as any;
+      (component as any).player = mockPlayer;
+
+      messagesSubject.next({
+        comment: 'ws-late',
+        timestamp: 30,
+        command: '',
+        created_at: '2026-01-01T00:00:10Z',
+      });
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['ws-late']);
+
+      vi.spyOn(commentService, 'postComment').mockReturnValue(of({} as any));
+      component.inputCommentValue.set('sent-early');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['sent-early', 'ws-late']);
+    });
+
+    it('should load comments with created_at into sortedComments in both normal and embed modes', () => {
+      vi.spyOn(component, 'initPlayer').mockImplementation(() => {});
+      vi.spyOn(component, 'startCommentLoop').mockImplementation(() => {});
+      vi.spyOn(commentService, 'getComments').mockReturnValue(
+        of([
+          { comment: 'second', timestamp: 20, command: '', created_at: '2026-01-01T00:00:02Z' },
+          { comment: 'first', timestamp: 5, command: '', created_at: '2026-01-01T00:00:01Z' },
+        ] as any),
+      );
+
+      component.ngOnInit();
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['first', 'second']);
+
+      (component as any).comments = [];
+      vi.spyOn(commentService, 'getEmbedComments').mockReturnValue(
+        of([
+          {
+            comment: 'embed-second',
+            timestamp: 30,
+            command: '',
+            created_at: '2026-01-01T00:00:02Z',
+          },
+          {
+            comment: 'embed-first',
+            timestamp: 10,
+            command: '',
+            created_at: '2026-01-01T00:00:01Z',
+          },
+        ] as any),
+      );
+      vi.spyOn(component['route'], 'snapshot', 'get').mockReturnValue({
+        data: { embed: true },
+        queryParamMap: { get: () => 'tok' },
+      } as any);
+      component.ngOnInit();
+      expect(component.sortedComments.map((c) => c.text)).toEqual(['embed-first', 'embed-second']);
+    });
+
+    it('should auto-scroll in timestamp asc and desc modes and disable auto-scroll in createdAt mode', () => {
+      const c1 = new Comment('c1', 10, '', stampService, '2026-01-01T00:00:01Z');
+      const c2 = new Comment('c2', 20, '', stampService, '2026-01-01T00:00:02Z');
+      const c3 = new Comment('c3', 30, '', stampService, '2026-01-01T00:00:03Z');
+      (component as any).comments = [c1, c2, c3];
+      component.updateSortedComments();
+
+      // When closed, syncCommentListScroll should do nothing
+      component.syncCommentListScroll(25);
+      expect(component.activeCommentId).toBeNull();
+
+      // Open panel and mock scrollable dimensions
+      component.toggleCommentList();
+      fixture.detectChanges();
+      const container = component.commentListBodyRef!.nativeElement;
+      Object.defineProperty(container, 'clientHeight', { value: 100, configurable: true });
+      Object.defineProperty(container, 'scrollHeight', { value: 300, configurable: true });
+      const items = Array.from(
+        container.querySelectorAll('.comment-list-item'),
+      ) as HTMLElement[];
+      items.forEach((el, idx) => {
+        Object.defineProperty(el, 'offsetTop', { value: idx * 60, configurable: true });
+        Object.defineProperty(el, 'offsetHeight', { value: 60, configurable: true });
+      });
+
+      // Before all comments in asc -> scrollTop = 0, activeCommentId = null
+      container.scrollTop = 99;
+      component.syncCommentListScroll(5, true);
+      expect(component.activeCommentId).toBeNull();
+      expect(container.scrollTop).toBe(0);
+
+      // At 25s in asc -> targetIndex = 1 (c2, offsetTop=60, offsetHeight=60, clientHeight=100 => desired 20)
+      component.syncCommentListScroll(25, true);
+      expect(component.activeCommentId).toBe(c2.id);
+      expect(container.scrollTop).toBe(20);
+
+      // Redundant sync with same active comment should skip scrolling unless force = true
+      container.scrollTop = 77;
+      component.syncCommentListScroll(26);
+      expect(container.scrollTop).toBe(77);
+      component.syncCommentListScroll(26, true);
+      expect(container.scrollTop).toBe(20);
+
+      // Switch to desc: [c3(30), c2(20), c1(10)]
+      component.setCommentSortOrder('desc');
+      // Before all comments in desc -> scrollTop = maxScrollTop (200)
+      component.syncCommentListScroll(5, true);
+      expect(component.activeCommentId).toBeNull();
+      expect(container.scrollTop).toBe(200);
+
+      // At 25s in desc -> targetIndex = 1 (c2, offsetTop=60)
+      component.syncCommentListScroll(25, true);
+      expect(component.activeCommentId).toBe(c2.id);
+      expect(container.scrollTop).toBe(60);
+
+      // Switch to createdAt -> auto-scroll disabled
+      component.setCommentSortKey('createdAt');
+      container.scrollTop = 123;
+      component.syncCommentListScroll(35, true);
+      expect(component.isAutoScrollEnabled).toBe(false);
+      expect(component.activeCommentId).toBeNull();
+      expect(container.scrollTop).toBe(123);
+
+      // Cover guard branches: missing commentListBodyRef and missing item element
+      component.setCommentSortKey('timestamp');
+      const originalRef = component.commentListBodyRef;
+      component.commentListBodyRef = undefined;
+      component.syncCommentListScroll(25, true);
+      component.commentListBodyRef = originalRef;
+      vi.spyOn(container, 'querySelectorAll').mockReturnValue([] as any);
+      component.syncCommentListScroll(25, true);
+    });
+
+    it('should sync scroll via timeupdate/seeked events and startCommentLoop', () => {
+      const c1 = new Comment('c1', 10, '', stampService, '2026-01-01T00:00:01Z');
+      (component as any).comments = [c1];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const syncSpy = vi.spyOn(component, 'syncCommentListScroll');
+      const mediaEl = document.createElement('video');
+      component.initVideoJs(mediaEl);
+
+      Object.defineProperty(mediaEl, 'currentTime', { value: 12, configurable: true });
+      mediaEl.dispatchEvent(new Event('timeupdate'));
+      expect(syncSpy).toHaveBeenCalledWith(12);
+
+      mediaEl.dispatchEvent(new Event('seeked'));
+      expect(syncSpy).toHaveBeenCalledWith(12, true);
+
+      // startCommentLoop also calls syncCommentListScroll when open & enabled
+      syncSpy.mockClear();
+      let called = false;
+      vi.stubGlobal(
+        'requestAnimationFrame',
+        vi.fn().mockImplementation((cb) => {
+          if (!called) {
+            called = true;
+            cb();
+          }
+          return 999;
+        }),
+      );
+      (component as any).ctx = { clearRect: vi.fn() };
+      (component as any).player = { currentTime: 15 };
+      (component as any).comments = [{ draw: vi.fn() }];
+      (component as any).reactions = [];
+      component.startCommentLoop();
+      expect(syncSpy).toHaveBeenCalledWith(15);
+    });
+
+    it('should re-sync auto-scroll when expand animation ends only if open and enabled', () => {
+      const syncSpy = vi.spyOn(component, 'syncCommentListScroll');
+
+      // Closed -> no-op
+      component.onCommentListAnimationEnd();
+      expect(syncSpy).not.toHaveBeenCalled();
+
+      // Open with timestamp sort -> re-syncs with force = true
+      (component as any).player = { currentTime: 22 };
+      component.toggleCommentList();
+      fixture.detectChanges();
+      syncSpy.mockClear();
+
+      const panel = fixture.nativeElement.querySelector('.comment-list-panel') as HTMLElement;
+      expect(panel).toBeTruthy();
+      panel.dispatchEvent(new Event('animationend'));
+      expect(syncSpy).toHaveBeenCalledWith(22, true);
+
+      // Cover null player fallback
+      (component as any).player = null;
+      syncSpy.mockClear();
+      panel.dispatchEvent(new Event('animationend'));
+      expect(syncSpy).toHaveBeenCalledWith(0, true);
+
+      // Sorted by createdAt (auto-scroll disabled) -> no-op
+      component.setCommentSortKey('createdAt');
+      syncSpy.mockClear();
+      panel.dispatchEvent(new Event('animationend'));
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('should render horizontal 3-dot menu only for comments owned by logged-in user', () => {
+      const ownComment = new Comment(
+        'mine',
+        10,
+        '',
+        stampService,
+        '2026-01-01T00:00:01Z',
+        'user',
+        1,
+      );
+      const otherComment = new Comment(
+        'other',
+        20,
+        '',
+        stampService,
+        '2026-01-01T00:00:02Z',
+        'another-user',
+        2,
+      );
+      (component as any).userId = 'user';
+      (component as any).comments = [ownComment, otherComment];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const rows = Array.from(
+        fixture.nativeElement.querySelectorAll('.comment-list-row'),
+      ) as HTMLElement[];
+      expect(rows.length).toBe(2);
+      const ownMenuBtn = rows[0].querySelector('.comment-more-options-btn') as HTMLButtonElement;
+      expect(ownMenuBtn).toBeTruthy();
+      expect(ownMenuBtn.querySelector('mat-icon')?.textContent?.trim()).toBe('more_horiz');
+      expect(rows[1].querySelector('.comment-more-options-btn')).toBeNull();
+
+      // When userId is null, no menu buttons are shown
+      (component as any).userId = null;
+      fixture.changeDetectorRef.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('.comment-more-options-btn').length).toBe(0);
+    });
+
+    it('should toggle comment popup menu and close when clicking outside', () => {
+      const ownComment = new Comment(
+        'mine',
+        10,
+        '',
+        stampService,
+        '2026-01-01T00:00:01Z',
+        'user',
+        1,
+      );
+      (component as any).userId = 'user';
+      (component as any).comments = [ownComment];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const menuBtn = fixture.nativeElement.querySelector(
+        '.comment-more-options-btn',
+      ) as HTMLButtonElement;
+      menuBtn.click();
+      fixture.detectChanges();
+      expect(component.openCommentMenuId).toBe(ownComment.id);
+      expect(fixture.nativeElement.querySelector('.comment-more-popup')).toBeTruthy();
+
+      // Clicking inside menu wrapper keeps it open
+      const popupEl = fixture.nativeElement.querySelector('.comment-more-popup') as HTMLElement;
+      component.onDocumentClick({ target: popupEl } as unknown as MouseEvent);
+      expect(component.openCommentMenuId).toBe(ownComment.id);
+
+      // Clicking outside closes it
+      const outsideEl = document.createElement('div');
+      component.onDocumentClick({ target: outsideEl } as unknown as MouseEvent);
+      expect(component.openCommentMenuId).toBeNull();
+
+      // Clicking toggle button twice opens then closes
+      menuBtn.click();
+      expect(component.openCommentMenuId).toBe(ownComment.id);
+      menuBtn.click();
+      expect(component.openCommentMenuId).toBeNull();
+    });
+
+    it('should delete comment after confirmation and handle cancel, error, and null commentId', () => {
+      const c1 = new Comment('mine', 10, '', stampService, '2026-01-01T00:00:01Z', 'user', 101);
+      const cNoId = new Comment(
+        'no-id',
+        15,
+        '',
+        stampService,
+        '2026-01-01T00:00:02Z',
+        'user',
+        null,
+      );
+      (component as any).userId = 'user';
+      (component as any).comments = [c1, cNoId];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      // Early return when commentId is null
+      const deleteSpy = vi.spyOn(commentService, 'deleteComment').mockReturnValue(of({}));
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      component.deleteComment(cNoId);
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).not.toHaveBeenCalled();
+
+      // Cancel confirmation
+      confirmSpy.mockReturnValue(false);
+      component.deleteComment(c1);
+      expect(confirmSpy).toHaveBeenCalledWith(
+        '本当にこのコメントを削除しますか？\nこの操作は取り消せません。',
+      );
+      expect(deleteSpy).not.toHaveBeenCalled();
+
+      // Error handling
+      confirmSpy.mockReturnValue(true);
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      deleteSpy.mockReturnValueOnce(throwError(() => new Error('Delete failed')));
+      component.deleteComment(c1);
+      expect(errorSpy).toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledWith('コメントの削除に失敗しました。');
+      expect((component as any).comments.length).toBe(2);
+
+      // Success removes comment and clears activeCommentId & editingCommentId
+      component.activeCommentId = c1.id;
+      component.editingCommentId = c1.id;
+      deleteSpy.mockReturnValueOnce(of({}));
+      component.deleteComment(c1);
+      expect(deleteSpy).toHaveBeenCalledWith('ABCD1234', 101);
+      expect((component as any).comments.map((c: Comment) => c.id)).toEqual([cNoId.id]);
+      expect(component.sortedComments.map((c) => c.id)).toEqual([cNoId.id]);
+      expect(component.activeCommentId).toBeNull();
+      expect(component.editingCommentId).toBeNull();
+    });
+
+    it('should support inline editing with check button visibility, Enter, Escape, IME guard, and close cleanup', () => {
+      const c1 = new Comment('original', 10, '', stampService, '2026-01-01T00:00:01Z', 'user', 55);
+      (component as any).userId = 'user';
+      (component as any).comments = [c1];
+      component.updateSortedComments();
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      // Open menu and click edit button
+      const menuBtn = fixture.nativeElement.querySelector(
+        '.comment-more-options-btn',
+      ) as HTMLButtonElement;
+      menuBtn.click();
+      fixture.detectChanges();
+
+      const editBtn = fixture.nativeElement.querySelector('.edit-comment-btn') as HTMLButtonElement;
+      editBtn.click();
+      fixture.detectChanges();
+
+      expect(component.openCommentMenuId).toBeNull();
+      expect(component.editingCommentId).toBe(c1.id);
+      const inputEl = fixture.nativeElement.querySelector(
+        '.comment-edit-input',
+      ) as HTMLInputElement;
+      expect(inputEl).toBeTruthy();
+      expect(inputEl.value).toBe('original');
+      // Unchanged -> check button hidden
+      expect(fixture.nativeElement.querySelector('.comment-edit-confirm-btn')).toBeNull();
+
+      // Modified -> check button shown
+      inputEl.value = 'modified';
+      inputEl.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(component.editingCommentText).toBe('modified');
+      expect(fixture.nativeElement.querySelector('.comment-edit-confirm-btn')).toBeTruthy();
+
+      // Reverted to original -> check button hidden
+      inputEl.value = 'original';
+      inputEl.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.comment-edit-confirm-btn')).toBeNull();
+      // Confirm while unmodified is a no-op
+      component.confirmEditComment(c1);
+      expect(component.editingCommentId).toBe(c1.id);
+
+      // Whitespace only -> check button hidden
+      inputEl.value = '   ';
+      inputEl.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.comment-edit-confirm-btn')).toBeNull();
+
+      // IME composing Enter should not confirm
+      inputEl.value = 'changed';
+      inputEl.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      component.onEditCommentEnter(
+        { isComposing: true, preventDefault: vi.fn() } as unknown as Event,
+        c1,
+      );
+      expect(component.editingCommentId).toBe(c1.id);
+
+      // Non-composing Enter confirms and exits edit mode
+      const preventDefault = vi.fn();
+      component.onEditCommentEnter({ isComposing: false, preventDefault } as unknown as Event, c1);
+      expect(preventDefault).toHaveBeenCalled();
+      expect(component.editingCommentId).toBeNull();
+
+      // Confirm via check button click
+      component.startEditComment(c1);
+      fixture.detectChanges();
+      const inputEl2 = fixture.nativeElement.querySelector(
+        '.comment-edit-input',
+      ) as HTMLInputElement;
+      inputEl2.value = 'updated again';
+      inputEl2.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      const confirmBtn = fixture.nativeElement.querySelector(
+        '.comment-edit-confirm-btn',
+      ) as HTMLButtonElement;
+      confirmBtn.click();
+      fixture.detectChanges();
+      expect(component.editingCommentId).toBeNull();
+
+      // Escape cancels edit mode
+      component.startEditComment(c1);
+      fixture.detectChanges();
+      const inputEl3 = fixture.nativeElement.querySelector(
+        '.comment-edit-input',
+      ) as HTMLInputElement;
+      inputEl3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      fixture.detectChanges();
+      expect(component.editingCommentId).toBeNull();
+
+      // Closing comment list cancels edit mode and closes open menu
+      component.startEditComment(c1);
+      component.openCommentMenuId = c1.id;
+      component.toggleCommentList();
+      expect(component.isCommentListOpen).toBe(false);
+      expect(component.openCommentMenuId).toBeNull();
+      expect(component.editingCommentId).toBeNull();
+    });
+
+    it('should assign userId and returned comment_id when sending a comment', () => {
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 12 };
+      (component as any).comments = [];
+      vi.spyOn(commentService, 'postComment').mockReturnValue(of({ comment_id: 999 } as any));
+
+      component.inputCommentValue.set('my comment');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      const created = (component as any).comments[0] as Comment;
+      expect(created.userId).toBe('me');
+      expect(created.commentId).toBe(999);
+    });
+  });
+
+  describe('Remaining branch coverage for 100%', () => {
+    it('should omit origin on YouTube source when document.defaultView is null', () => {
+      component.videoMetadata = {
+        video_id: 'ABCD1234',
+        title: 'Test YouTube',
+        user_id: 'user',
+        description: 'desc',
+        duration: 40,
+        type: 'youtube',
+        video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      } as Video;
+      fixture.changeDetectorRef.detectChanges();
+      vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
+
+      (component as any).document = { defaultView: null };
+      component.initPlayer();
+
+      const ytConfig = (component.ytRef?.nativeElement.source as any)?.engine?.youtube;
+      expect(ytConfig).toEqual({ rel: 0, iv_load_policy: 3 });
+      expect('origin' in ytConfig).toBe(false);
+    });
+
+    it('should not call video.play after HLS 403 recovery when video was paused', () => {
+      vi.spyOn(Hls, 'isSupported').mockReturnValue(true);
+      vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
+      vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
+      const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
+      const onceSpy = vi.spyOn(Hls.prototype, 'once').mockImplementation(() => {});
+      vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
+
+      const video = component.hlsRef!.nativeElement;
+      video.currentTime = 12;
+      Object.defineProperty(video, 'paused', { value: true, configurable: true });
+      const playSpy = vi.spyOn(video, 'play').mockImplementation(async () => {});
+
+      component.initPlayer();
+
+      const errorCallback = onSpy.mock.calls.filter((call) => call[0] === Hls.Events.ERROR).at(-1)![1] as Function;
+      errorCallback(Hls.Events.ERROR, {
+        type: Hls.ErrorTypes.NETWORK_ERROR,
+        response: { code: 403 },
+      });
+
+      const manifestParsedCallback = onceSpy.mock.calls
+        .filter((call) => call[0] === Hls.Events.MANIFEST_PARSED)
+        .at(-1)![1] as Function;
+      video.currentTime = 0;
+      manifestParsedCallback();
+
+      expect(video.currentTime).toBe(12);
+      expect(playSpy).not.toHaveBeenCalled();
+    });
+
+    it('should ignore native HLS error events when video.error is null or non-expiry code', () => {
+      const video = component.hlsRef!.nativeElement;
+      vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
+      vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
+      const addEventListenerSpy = vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
+      const playSpy = vi.spyOn(video, 'play').mockImplementation(async () => {});
+
+      component.initPlayer();
+
+      const errorCallback = addEventListenerSpy.mock.calls
+        .filter((call) => call[0] === 'error')
+        .at(-1)![1] as Function;
+
+      Object.defineProperty(video, 'error', { value: null, configurable: true });
+      errorCallback(new Event('error'));
+      Object.defineProperty(video, 'error', { value: { code: 1 }, configurable: true });
+      errorCallback(new Event('error'));
+
+      expect(playSpy).not.toHaveBeenCalled();
+    });
+
+    it('should fallback video duration to 0 in initVideoJs when videoMetadata is null', () => {
+      component.isEmbed = false;
+      component.videoMetadata = null;
+      const mediaEl = document.createElement('video');
+      component.initVideoJs(mediaEl);
+      expect(component.isLoading).toBe(false);
+    });
+
+    it('should toggle commentSortOrder from desc back to asc', () => {
+      component.commentSortOrder = 'desc';
+      component.toggleCommentSortOrder();
+      expect(component.commentSortOrder).toBe('asc');
+    });
+
+    it('should delete comment cleanly when editingCommentId and activeCommentId do not match', () => {
+      const c1 = new Comment('target', 10, '', stampService, '2026-01-01T00:00:01Z', 'user', 201);
+      (component as any).comments = [c1];
+      component.editingCommentId = 99999;
+      component.activeCommentId = 88888;
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      vi.spyOn(commentService, 'deleteComment').mockReturnValue(of({}));
+
+      component.deleteComment(c1);
+
+      expect((component as any).comments.length).toBe(0);
+      expect(component.editingCommentId).toBe(99999);
+      expect(component.activeCommentId).toBe(88888);
+    });
+
+    it('should set scrollTop to itemEl.offsetTop in desc order when maxScrollTop is 0', () => {
+      const c1 = new Comment('c1', 10, '', stampService, '2026-01-01T00:00:01Z');
+      const c2 = new Comment('c2', 20, '', stampService, '2026-01-01T00:00:02Z');
+      (component as any).comments = [c1, c2];
+      component.updateSortedComments();
+      component.setCommentSortOrder('desc');
+      component.toggleCommentList();
+      fixture.detectChanges();
+
+      const container = component.commentListBodyRef!.nativeElement;
+      Object.defineProperty(container, 'clientHeight', { value: 100, configurable: true });
+      Object.defineProperty(container, 'scrollHeight', { value: 100, configurable: true });
+      const items = Array.from(container.querySelectorAll('.comment-list-item')) as HTMLElement[];
+      items.forEach((el, idx) => {
+        Object.defineProperty(el, 'offsetTop', { value: idx * 40, configurable: true });
+        Object.defineProperty(el, 'offsetHeight', { value: 40, configurable: true });
+      });
+
+      component.syncCommentListScroll(15, true);
+      expect(component.activeCommentId).toBe(c1.id);
+      expect(container.scrollTop).toBe(40);
     });
   });
 });

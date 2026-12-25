@@ -18,10 +18,10 @@ export interface Video {
 export interface Comment {
   comment_id: number;
   comment: string;
-  created_at: string;
+  createdAt?: string;
   timestamp: number;
   command: string;
-  user_id: string;
+  userId?: string;
   video_id: string;
 }
 

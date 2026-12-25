@@ -88,6 +88,18 @@ describe('CommentService', () => {
     });
     req.flush(mockResponse);
   });
+
+  it('should delete a comment from a video', () => {
+    const mockResponse = { success: true };
+    service.deleteComment('video123', 42).subscribe((response) => {
+      expect(response).toEqual(mockResponse);
+    });
+
+    const req = httpTestingController.expectOne(`${apiUrl}/video123/comments`);
+    expect(req.request.method).toBe('DELETE');
+    expect(req.request.body).toEqual({ comment_id: 42 });
+    req.flush(mockResponse);
+  });
   // WebSocketのテスト
   it('should early return if already connected', () => {
     service.connect('video123');

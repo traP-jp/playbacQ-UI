@@ -2,9 +2,14 @@ import { parseComment, CommentSegment } from '../../shared/utils/stamp-parser';
 import { StampService } from '../../core/services/stamp.service';
 
 export class Comment {
+  private static nextId = 1;
   private duration: number;
   private font = '';
-  private text: string;
+  readonly id: number;
+  readonly text: string;
+  readonly createdAt: number;
+  readonly userId: string | null;
+  commentId: number | null;
   private fillColor: string;
   private strokeColor: string;
   private speed: number;
@@ -22,9 +27,16 @@ export class Comment {
     timestamp: number = 0,
     command: string = '',
     private stampService?: StampService,
+    createdAt?: string | number | Date,
+    userId?: string | null,
+    commentId?: number | null,
   ) {
+    this.id = Comment.nextId++;
     this.timestamp = timestamp;
     this.text = text;
+    this.createdAt = Comment.parseCreatedAt(createdAt);
+    this.userId = userId ?? null;
+    this.commentId = commentId ?? null;
     this.y = 4;
     // 参考：3文字=約480px/s
     this.speed = 480;
@@ -203,5 +215,26 @@ export class Comment {
     } finally {
       ctx.restore();
     }
+  }
+
+  private static parseCreatedAt(value?: string | number | Date): number {
+    if (value instanceof Date) {
+      const time = value.getTime();
+      return Number.isNaN(time) ? Date.now() : time;
+    }
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : Date.now();
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return Date.now();
+      }
+      const normalized = trimmed.replace(' ', 'T');
+      const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+      const parsed = new Date(hasTimezone ? normalized : `${normalized}Z`).getTime();
+      return Number.isNaN(parsed) ? Date.now() : parsed;
+    }
+    return Date.now();
   }
 }
