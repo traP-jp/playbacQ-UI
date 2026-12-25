@@ -1817,15 +1817,24 @@ describe('PlayerComponent', () => {
         'コメントはまだありません',
       );
 
-      // Click again to collapse
+      // Click again to collapse -> animates closed until animationend
       toggleBar.click();
       fixture.detectChanges();
       expect(component.isCommentListOpen).toBe(false);
-      expect(fixture.nativeElement.querySelector('.comment-list-panel')).toBeNull();
-      expect(toggleBar.classList.contains('open')).toBe(false);
+      expect(component.isCommentListClosing).toBe(true);
+      const closingPanel = fixture.nativeElement.querySelector('.comment-list-panel') as HTMLElement;
+      expect(closingPanel).toBeTruthy();
+      expect(closingPanel.classList.contains('closing')).toBe(true);
+      expect(toggleBar.classList.contains('open')).toBe(true);
       expect(
         toggleBar.querySelector('.comment-list-toggle-chevron')?.textContent?.trim(),
       ).toBe('expand_more');
+
+      closingPanel.dispatchEvent(new Event('animationend'));
+      fixture.detectChanges();
+      expect(component.isCommentListClosing).toBe(false);
+      expect(fixture.nativeElement.querySelector('.comment-list-panel')).toBeNull();
+      expect(toggleBar.classList.contains('open')).toBe(false);
     });
 
     it('should render mat-select sort control and borderless SVG arrow-only order toggle button', () => {
@@ -2165,6 +2174,45 @@ describe('PlayerComponent', () => {
       syncSpy.mockClear();
       panel.dispatchEvent(new Event('animationend'));
       expect(syncSpy).not.toHaveBeenCalled();
+
+      // Bubbled child animationend event is ignored
+      const childEl = document.createElement('div');
+      panel.appendChild(childEl);
+      component.isCommentListClosing = true;
+      childEl.dispatchEvent(new Event('animationend', { bubbles: true }));
+      expect(component.isCommentListClosing).toBe(true);
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('should handle reduced motion, null defaultView, and reopening while closing', () => {
+      // Opening while auto-scroll is disabled (createdAt sort) skips sync
+      component.setCommentSortKey('createdAt');
+      const syncSpy = vi.spyOn(component, 'syncCommentListScroll');
+      component.toggleCommentList();
+      expect(component.isCommentListOpen).toBe(true);
+      expect(syncSpy).not.toHaveBeenCalled();
+
+      // Reduced motion skips closing animation immediately
+      (component as any).document = {
+        defaultView: {
+          matchMedia: vi.fn().mockReturnValue({ matches: true }),
+        },
+      };
+      component.toggleCommentList();
+      expect(component.isCommentListOpen).toBe(false);
+      expect(component.isCommentListClosing).toBe(false);
+
+      // Re-open, then close with null defaultView -> falls back to animating closed
+      component.toggleCommentList();
+      (component as any).document = { defaultView: null };
+      component.toggleCommentList();
+      expect(component.isCommentListOpen).toBe(false);
+      expect(component.isCommentListClosing).toBe(true);
+
+      // Re-opening while closing cancels closing state cleanly
+      component.toggleCommentList();
+      expect(component.isCommentListOpen).toBe(true);
+      expect(component.isCommentListClosing).toBe(false);
     });
 
     it('should render horizontal 3-dot menu only for comments owned by logged-in user', () => {

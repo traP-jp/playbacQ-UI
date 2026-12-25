@@ -585,7 +585,8 @@
 
   <aside class="comment-list-slot" aria-label="コメント一覧">
     <div class="comment-list-drawer">
-      <button type="button" class="comment-list-toggle-bar" [class.open]="isCommentListOpen"
+      <button type="button" class="comment-list-toggle-bar"
+        [class.open]="isCommentListOpen || isCommentListClosing"
         (click)="toggleCommentList()"
         [title]="isCommentListOpen ? 'コメント一覧を閉じる' : 'コメント一覧を表示'"
         [attr.aria-label]="isCommentListOpen ? 'コメント一覧を閉じる' : 'コメント一覧を表示'"
@@ -593,8 +594,9 @@
         <span>コメント一覧表示</span>
         <mat-icon class="comment-list-toggle-chevron" aria-hidden="true">{{ isCommentListOpen ? 'expand_less' : 'expand_more' }}</mat-icon>
       </button>
-      @if (isCommentListOpen) {
-      <div class="comment-list-panel" (animationend)="onCommentListAnimationEnd()">
+      @if (isCommentListOpen || isCommentListClosing) {
+      <div class="comment-list-panel" [class.closing]="isCommentListClosing"
+        (animationend)="onCommentListAnimationEnd($event)">
         <div class="comment-list-controls">
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="comment-sort-select">
           <mat-select [value]="commentSortKey" (selectionChange)="setCommentSortKey($event.value)"

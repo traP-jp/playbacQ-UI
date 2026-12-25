@@ -953,6 +953,11 @@ media-container.vjs-skin {
   animation: commentListExpandDown 0.25s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
+.comment-list-panel.closing {
+  pointer-events: none;
+  animation: commentListCollapseDown 0.22s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
 @keyframes commentListExpandDown {
   from {
     opacity: 0;
@@ -967,6 +972,20 @@ media-container.vjs-skin {
   }
 }
 
+@keyframes commentListCollapseDown {
+  from {
+    opacity: 1;
+    max-height: 100%;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    max-height: 0;
+    transform: translateY(-6px);
+  }
+}
+
 @keyframes commentListExpandVertical {
   from {
     opacity: 0;
@@ -978,6 +997,20 @@ media-container.vjs-skin {
     opacity: 1;
     max-height: 320px;
     transform: translateY(0);
+  }
+}
+
+@keyframes commentListCollapseVertical {
+  from {
+    opacity: 1;
+    max-height: 320px;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    max-height: 0;
+    transform: translateY(-6px);
   }
 }
 
@@ -1315,6 +1348,10 @@ media-container.vjs-skin {
     height: 320px;
     max-height: 320px;
     animation: commentListExpandVertical 0.25s cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+
+  .comment-list-panel.closing {
+    animation: commentListCollapseVertical 0.22s cubic-bezier(0.4, 0, 0.2, 1) both;
   }
 }
 

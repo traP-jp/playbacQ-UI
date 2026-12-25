@@ -144,6 +144,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   isTagInputOpen = false;
   isCommentVisible = true;
   isCommentListOpen = false;
+  isCommentListClosing = false;
   commentSortKey: CommentSortKey = 'timestamp';
   commentSortOrder: CommentSortOrder = 'asc';
   sortedComments: Comment[] = [];
@@ -814,14 +815,23 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   toggleCommentList(): void {
-    this.isCommentListOpen = !this.isCommentListOpen;
-    if (!this.isCommentListOpen) {
+    if (this.isCommentListOpen) {
+      this.isCommentListOpen = false;
       this.openCommentMenuId = null;
       this.cancelEditComment();
+      this.lastAutoScrollKey = null;
+      const prefersReducedMotion =
+        this.document.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ?? false;
+      this.isCommentListClosing = !prefersReducedMotion;
+      this.cdr.detectChanges();
+      return;
     }
+
+    this.isCommentListClosing = false;
+    this.isCommentListOpen = true;
     this.lastAutoScrollKey = null;
     this.cdr.detectChanges();
-    if (this.isCommentListOpen && this.isAutoScrollEnabled) {
+    if (this.isAutoScrollEnabled) {
       this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
     }
   }
@@ -922,7 +932,15 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.editingOriginalText = '';
   }
 
-  onCommentListAnimationEnd(): void {
+  onCommentListAnimationEnd(event?: Event): void {
+    if (event && event.target !== event.currentTarget) {
+      return;
+    }
+    if (this.isCommentListClosing) {
+      this.isCommentListClosing = false;
+      this.cdr.detectChanges();
+      return;
+    }
     if (this.isCommentListOpen && this.isAutoScrollEnabled) {
       this.syncCommentListScroll(this.player?.currentTime ?? 0, true);
     }
