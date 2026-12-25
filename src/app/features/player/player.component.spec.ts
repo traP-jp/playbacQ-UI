@@ -24,29 +24,11 @@ import { Video } from '../../core/models/video.model';
 import { Stamp } from '../../core/models/stamp.model';
 import { environment } from '../../../environments/environment';
 
-let mockPlayingCallback: Function | null = null;
-let mockPauseCallback: Function | null = null;
-let mockSeekingCallback: Function | null = null;
-let mockReadyCallback: Function | null = null;
-
-vi.mock('plyr', () => {
-  class MockPlyr {
-    loop = false;
-    constructor() {}
-    on(eventName: string, callback: Function) {
-      if (eventName === 'playing') {
-        mockPlayingCallback = callback;
-      } else if (eventName === 'pause') {
-        mockPauseCallback = callback;
-      } else if (eventName === 'seeking') {
-        mockSeekingCallback = callback;
-      } else if (eventName === 'ready') {
-        mockReadyCallback = callback;
-      }
-    }
-  }
-  return { default: MockPlyr };
-});
+vi.mock('@videojs/html/video/player', () => ({}));
+vi.mock('@videojs/html/video/skin', () => ({}));
+vi.mock('@videojs/html/ui/menu-checkbox-item', () => ({}));
+vi.mock('@videojs/html/media/youtube-video', () => ({}));
+vi.mock('@videojs/html/i18n/locales/ja/register', () => ({}));
 
 describe('PlayerComponent', () => {
   let component: PlayerComponent;
@@ -188,7 +170,7 @@ describe('PlayerComponent', () => {
   });
   it('should output error when playerElement is null', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    component.hlsRef.nativeElement = null as any;
+    component.hlsRef!.nativeElement = null as any;
     component.initPlayer();
 
     expect(consoleErrorSpy).toHaveBeenCalled();
@@ -201,29 +183,41 @@ describe('PlayerComponent', () => {
       description: 'A test video',
       duration: 40,
       type: 'youtube',
+      video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     } as Video;
-    const initPlyrSpy = vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    fixture.changeDetectorRef.detectChanges();
+    const initVideoJsSpy = vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
     const hlsIsSupportedSpy = vi.spyOn(Hls, 'isSupported').mockReturnValue(true);
 
     component.initPlayer();
     expect(hlsIsSupportedSpy).not.toHaveBeenCalled();
-    expect(initPlyrSpy).toHaveBeenCalled();
+    expect(initVideoJsSpy).toHaveBeenCalled();
+    expect(component.ytRef?.nativeElement.source).toEqual({
+      src: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      engine: {
+        youtube: {
+          rel: 0,
+          iv_load_policy: 3,
+          origin: window.location.origin,
+        },
+      },
+    });
   });
   // Hls.jsの初期化テスト
   it('should initialize Hls.js when supported', async () => {
     vi.spyOn(Hls, 'isSupported').mockReturnValue(true);
-    const video = component.hlsRef.nativeElement;
+    const video = component.hlsRef!.nativeElement;
     const loadSourceSpy = vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
     const attachMediaSpy = vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
     const addEventListenerSpy = vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
-    const initPlyrSpy = vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    const initVideoJsSpy = vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
     (component as any).initPlayer();
 
     expect(Hls.isSupported).toHaveBeenCalled();
     expect(loadSourceSpy).toHaveBeenCalledWith(`${environment.apiUrl}/api/videos/ABCD1234/play`);
-    expect(attachMediaSpy).toHaveBeenCalledWith(component.hlsRef.nativeElement);
+    expect(attachMediaSpy).toHaveBeenCalledWith(component.hlsRef!.nativeElement);
     expect(onSpy).toHaveBeenCalledWith(Hls.Events.MANIFEST_PARSED, expect.any(Function));
 
     const manifestParsedCalls = onSpy.mock.calls.filter(
@@ -246,7 +240,7 @@ describe('PlayerComponent', () => {
     ][1] as Function;
     loadedmetadataCallback();
 
-    expect(initPlyrSpy).toHaveBeenCalled();
+    expect(initVideoJsSpy).toHaveBeenCalled();
   });
 
   it('should refresh the page when Hls encounters a 403 error', () => {
@@ -258,9 +252,9 @@ describe('PlayerComponent', () => {
     vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
     const onceSpy = vi.spyOn(Hls.prototype, 'once').mockImplementation(() => {});
-    vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
-    const video = component.hlsRef.nativeElement;
+    const video = component.hlsRef!.nativeElement;
     video.currentTime = 10;
     Object.defineProperty(video, 'paused', { value: false, configurable: true });
     const playSpy = vi.spyOn(video, 'play').mockImplementation(async () => {});
@@ -296,7 +290,7 @@ describe('PlayerComponent', () => {
     vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
     vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
-    vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
     (component as any).initPlayer();
 
@@ -315,7 +309,7 @@ describe('PlayerComponent', () => {
     vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
     vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
-    vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
     (component as any).initPlayer();
 
@@ -337,7 +331,7 @@ describe('PlayerComponent', () => {
     vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
     vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
-    vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
     (component as any).initPlayer();
 
@@ -356,7 +350,7 @@ describe('PlayerComponent', () => {
     vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {});
     vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {});
     const onSpy = vi.spyOn(Hls.prototype, 'on').mockImplementation(() => {});
-    vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
     (component as any).initPlayer();
 
@@ -370,10 +364,10 @@ describe('PlayerComponent', () => {
     expect(destroySpy).toHaveBeenCalled();
   });
   it('should use native HLS if supported', () => {
-    const video = component.hlsRef.nativeElement;
+    const video = component.hlsRef!.nativeElement;
     const canPlayTypeSpy = vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
     const addEventListenerSpy = vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
-    const initPlyrSpy = vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+    const initVideoJsSpy = vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
     vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
 
     (component as any).initPlayer();
@@ -390,12 +384,12 @@ describe('PlayerComponent', () => {
     ][1] as Function;
     loadedmetadataCallback();
 
-    expect(initPlyrSpy).toHaveBeenCalled();
+    expect(initVideoJsSpy).toHaveBeenCalled();
   });
   it('should replay the video when native HLS encounters an error 3 or 4', () => {
     const mockTime = 1234567890;
     vi.setSystemTime(new Date(mockTime));
-    const video = component.hlsRef.nativeElement;
+    const video = component.hlsRef!.nativeElement;
     vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
     const addEventListenerSpy = vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
     const playSpy = vi.spyOn(video, 'play').mockImplementation(async () => {});
@@ -434,116 +428,60 @@ describe('PlayerComponent', () => {
       'このブラウザはHLS再生に対応していません。最新のブラウザを使用してください。',
     );
   });
-  // Plyrの初期化テスト
-  it('should initialize Plyr when player is ready', () => {
-    const video = component.hlsRef.nativeElement;
+  // Video.js 10の初期化テスト
+  it('should toggle comment visibility via mat-icon control button and context menu', () => {
+    const video = component.hlsRef!.nativeElement;
+    component.initVideoJs(video);
 
-    const plyrVideoWrapper = document.createElement('div');
-    const controls = document.createElement('div');
-    controls.className = 'plyr__controls';
-    const settingBtn = document.createElement('button');
-    settingBtn.setAttribute('data-plyr', 'settings');
-    controls.appendChild(settingBtn);
-    const plyrContainer = document.createElement('div');
-    plyrContainer.className = 'plyr';
-    plyrContainer.appendChild(controls);
+    const toggleBtn = fixture.nativeElement.querySelector(
+      '[data-vjs-control="comment-toggle"]',
+    ) as HTMLButtonElement;
+    const contextToggle = fixture.nativeElement.querySelector(
+      '[data-vjs-control="context-comment-toggle"]',
+    ) as HTMLElement;
+    const loopBtn = fixture.nativeElement.querySelector(
+      '[data-vjs-control="loop-toggle"]',
+    ) as HTMLElement;
 
-    const closestSpy = vi.spyOn(video, 'closest').mockImplementation((selector: string) => {
-      if (selector === '.plyr') return plyrContainer;
-      if (selector === '.plyr__video-wrapper') return plyrVideoWrapper;
-      return null;
-    });
-
-    component.initPlyr(video);
-
-    expect(mockReadyCallback).toBeTruthy();
-
-    mockReadyCallback!();
-
-    expect(plyrVideoWrapper.contains(component.commentCanvasRef.nativeElement)).toBe(true);
-    const toggleBtn = settingBtn.nextSibling as HTMLButtonElement;
     expect(toggleBtn).toBeTruthy();
-    expect(toggleBtn.className).toBe('plyr__control');
+    expect(toggleBtn.querySelector('mat-icon')?.textContent?.trim()).toBe('chat');
+    expect(loopBtn).toBeTruthy();
+    expect(loopBtn.querySelector('mat-icon')?.textContent?.trim()).toBe('repeat');
+    expect(contextToggle).toBeTruthy();
 
     expect(component.isCommentVisible).toBe(true);
     toggleBtn.click();
     expect(component.isCommentVisible).toBe(false);
     expect(component.commentCanvasRef.nativeElement.style.opacity).toBe('0');
+    expect(toggleBtn.querySelector('mat-icon')?.textContent?.trim()).toBe('speaker_notes_off');
 
-    toggleBtn.click();
+    contextToggle.dispatchEvent(new CustomEvent('checked-change', { detail: { checked: true } }));
     expect(component.isCommentVisible).toBe(true);
     expect(component.commentCanvasRef.nativeElement.style.opacity).toBe('0.9');
+    expect(toggleBtn.querySelector('mat-icon')?.textContent?.trim()).toBe('chat');
 
     expect(component.isLoading).toBe(false);
-
-    closestSpy.mockRestore();
   });
 
   it('should start view counting timer when playing and cancel when seeking', async () => {
-    const video = component.hlsRef.nativeElement;
-    component.initPlyr(video);
-    expect(mockPlayingCallback).toBeTruthy();
-    expect(mockSeekingCallback).toBeTruthy();
+    const video = component.hlsRef!.nativeElement;
+    component.initVideoJs(video);
     const incrementSpy = vi.spyOn(videoService, 'incrementViewCount');
 
-    mockPlayingCallback!();
+    video.dispatchEvent(new Event('playing'));
 
     await vi.advanceTimersByTimeAsync(5000);
     expect(incrementSpy).not.toHaveBeenCalled();
-    mockSeekingCallback!();
+    video.dispatchEvent(new Event('seeking'));
     await vi.advanceTimersByTimeAsync(6000);
     expect(incrementSpy).not.toHaveBeenCalled();
-    mockPlayingCallback!();
+    video.dispatchEvent(new Event('playing'));
     await vi.advanceTimersByTimeAsync(10000);
     expect(incrementSpy).toHaveBeenCalledWith('ABCD1234');
     expect((component as any).hasCountedView).toBe(true);
   });
 
-  it('should toggle loop when loop button is clicked', () => {
-    const video = component.hlsRef.nativeElement;
-
-    const plyrVideoWrapper = document.createElement('div');
-    const controls = document.createElement('div');
-    controls.className = 'plyr__controls';
-    const settingBtn = document.createElement('button');
-    settingBtn.setAttribute('data-plyr', 'settings');
-    controls.appendChild(settingBtn);
-    const plyrContainer = document.createElement('div');
-    plyrContainer.className = 'plyr';
-    plyrContainer.appendChild(controls);
-
-    const closestSpy = vi.spyOn(video, 'closest').mockImplementation((selector: string) => {
-      if (selector === '.plyr') return plyrContainer;
-      if (selector === '.plyr__video-wrapper') return plyrVideoWrapper;
-      return null;
-    });
-
-    component.initPlyr(video);
-
-    expect(mockReadyCallback).toBeTruthy();
-    mockReadyCallback!();
-
-    const loopButton = controls.querySelectorAll('.plyr__control')[1] as HTMLButtonElement;
-    expect(loopButton).toBeTruthy();
-
-    const plyrInstance = (component as any).player as { loop: boolean };
-    expect(plyrInstance.loop).toBe(false);
-    loopButton.click();
-    expect(plyrInstance.loop).toBe(true);
-    loopButton.click();
-    expect(plyrInstance.loop).toBe(false);
-
-    closestSpy.mockRestore();
-  });
-  it('should unload External video captions', () => {
-    const video = component.hlsRef.nativeElement;
-    component.initPlyr(video);
-    const unloadModuleSpy = vi.fn();
-    const setOptionSpy = vi.fn();
-    (component as any).player.embed = {
-      unloadModule: unloadModuleSpy,
-      setOption: setOptionSpy,
-    };
+  it('should unload YouTube captions on loadedmetadata and playing', () => {
     component.videoMetadata = {
       video_id: 'ABCD1234',
       title: 'Test Video',
@@ -552,34 +490,21 @@ describe('PlayerComponent', () => {
       duration: 40,
       type: 'youtube',
     } as Video;
-    expect(mockPlayingCallback).toBeTruthy();
-    mockPlayingCallback!();
+    const media = document.createElement('div') as any;
+    const unloadModuleSpy = vi.fn();
+    const setOptionSpy = vi.fn();
+    media.engine = {
+      unloadModule: unloadModuleSpy,
+      setOption: setOptionSpy,
+    };
+
+    component.initVideoJs(media);
+    media.dispatchEvent(new Event('loadedmetadata'));
+    media.dispatchEvent(new Event('playing'));
 
     expect(unloadModuleSpy).toHaveBeenCalledWith('captions');
     expect(unloadModuleSpy).toHaveBeenCalledWith('cc');
     expect(setOptionSpy).toHaveBeenCalledWith('captions', 'track', {});
-  });
-  it('should unload External video captions when player is ready', () => {
-    const video = component.hlsRef.nativeElement;
-    component.initPlyr(video);
-
-    const unloadModuleSpy = vi.fn();
-    (component as any).player.embed = {
-      unloadModule: unloadModuleSpy,
-    };
-    component.videoMetadata = {
-      video_id: 'ABCD1234',
-      title: 'Test Video',
-      user_id: 'user',
-      description: 'A test video',
-      duration: 40,
-      type: 'youtube',
-    } as Video;
-    expect(mockReadyCallback).toBeTruthy();
-    mockReadyCallback!();
-
-    expect(unloadModuleSpy).toHaveBeenCalledWith('captions');
-    expect(unloadModuleSpy).toHaveBeenCalledWith('cc');
   });
 
   // タグ入力の開閉テスト
@@ -1040,9 +965,9 @@ describe('PlayerComponent', () => {
     const incrementSpy = vi
       .spyOn(videoService, 'incrementViewCount')
       .mockReturnValue(of({} as any));
-    component.initPlyr(document.createElement('video'));
-    expect(mockPlayingCallback).not.toBeNull();
-    mockPlayingCallback!();
+    const video = document.createElement('video');
+    component.initVideoJs(video);
+    video.dispatchEvent(new Event('playing'));
     await vi.advanceTimersByTimeAsync(9999);
     expect(incrementSpy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -1053,12 +978,11 @@ describe('PlayerComponent', () => {
     const incrementSpy = vi
       .spyOn(videoService, 'incrementViewCount')
       .mockReturnValue(of({} as any));
-    component.initPlyr(document.createElement('video'));
-    expect(mockPlayingCallback).not.toBeNull();
-    mockPlayingCallback!();
+    const video = document.createElement('video');
+    component.initVideoJs(video);
+    video.dispatchEvent(new Event('playing'));
     await vi.advanceTimersByTimeAsync(5000);
-    expect(mockSeekingCallback).not.toBeNull();
-    mockSeekingCallback!();
+    video.dispatchEvent(new Event('seeking'));
     await vi.advanceTimersByTimeAsync(5000);
     expect(incrementSpy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
@@ -1623,7 +1547,7 @@ describe('PlayerComponent', () => {
       });
     });
 
-    describe('Player initialization and Plyr UI branches', () => {
+    describe('Player initialization and Video.js 10 UI branches', () => {
       it('should handle embed token null and non-null branches', () => {
         (component as any).route.snapshot.queryParamMap.get = vi.fn().mockReturnValue(null);
         component.isEmbed = true;
@@ -1686,49 +1610,46 @@ describe('PlayerComponent', () => {
         videoEl.dispatchEvent(new Event('error'));
       });
 
-      it('should handle Plyr setup branches: non-embed, view count timer caps and buttons', () => {
+      it('should handle Video.js 10 setup branches: non-embed, view count timer caps and comment toggle', () => {
         component.isEmbed = false;
         component.videoMetadata = { video_id: 'v1', duration: 2000, type: 'youtube' } as any;
-        const ytDiv = document.createElement('div');
-        const plyrWrapper = document.createElement('div');
-        plyrWrapper.className = 'plyr';
-        const playBtn = document.createElement('button');
-        playBtn.setAttribute('data-plyr', 'play');
-        const settingBtn = document.createElement('button');
-        settingBtn.setAttribute('data-plyr', 'settings');
-        plyrWrapper.appendChild(playBtn);
-        plyrWrapper.appendChild(settingBtn);
-        ytDiv.appendChild(plyrWrapper);
-        document.body.appendChild(ytDiv);
 
-        (component as any).ytRef = new ElementRef(ytDiv);
-        (component as any).initPlyr(ytDiv, true);
-
-        mockReadyCallback?.();
+        const mediaEl = document.createElement('video');
+        component.initVideoJs(mediaEl);
 
         (component as any).hasCountedView = true;
-        mockPlayingCallback?.();
+        mediaEl.dispatchEvent(new Event('playing'));
 
-        const commentBtn = ytDiv.querySelector(
-          'button.plyr__control--comment',
-        ) as HTMLButtonElement;
-        const loopBtn = ytDiv.querySelector('button.plyr__control--loop') as HTMLButtonElement;
-        commentBtn?.click();
-        loopBtn?.click();
+        component.toggleCommentVisibility();
+        expect(component.isCommentVisible).toBe(false);
 
-        (component as any).player = null as any;
-        commentBtn?.click();
-        loopBtn?.click();
-
-        document.body.removeChild(ytDiv);
+        component.commentCanvasRef = null as any;
+        component.setCommentVisibility(true);
+        expect(component.isCommentVisible).toBe(true);
       });
 
-      it('should handle initPlyr when parentNode of buttons is null and duration is short', () => {
+      it('should handle initVideoJs in embed mode', () => {
         component.isEmbed = true;
         component.videoMetadata = { video_id: 'v1', duration: 100, type: 'internal' } as any;
-        const hlsDiv = document.createElement('div');
-        (component as any).hlsRef = new ElementRef(hlsDiv);
-        (component as any).initPlyr(hlsDiv, false);
+        const mediaEl = document.createElement('video');
+        component.initVideoJs(mediaEl);
+        expect(component.isLoading).toBe(false);
+      });
+
+      it('should return thumbnailVttUrl for embed and non-embed modes', () => {
+        (component as any).videoId = '';
+        expect(component.thumbnailVttUrl).toBe('');
+
+        (component as any).videoId = 'ABCD1234';
+        component.isEmbed = false;
+        expect(component.thumbnailVttUrl).toBe(
+          `${environment.apiUrl}/api/videos/ABCD1234/vtt?token=`,
+        );
+
+        component.isEmbed = true;
+        expect(component.thumbnailVttUrl).toBe(
+          `${environment.apiUrl}/unauthApi/embed/ABCD1234/vtt?token=`,
+        );
       });
 
       it('should clean up subscriptions and timers on destroy', () => {
@@ -1778,7 +1699,7 @@ describe('PlayerComponent', () => {
 
         // Native HLS with token
         vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
-        const video = component.hlsRef.nativeElement;
+        const video = component.hlsRef!.nativeElement;
         vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
         vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
         (component as any).initPlayer();
@@ -1794,7 +1715,7 @@ describe('PlayerComponent', () => {
         vi.spyOn(Hls.prototype, 'startLoad').mockImplementation(() => {});
         vi.spyOn(Hls.prototype, 'recoverMediaError').mockImplementation(() => {});
         vi.spyOn(Hls.prototype, 'destroy').mockImplementation(() => {});
-        vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+        vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
         component.videoMetadata = { video_id: 'v1', type: 'internal' } as any;
         (component as any).initPlayer();
@@ -1818,7 +1739,7 @@ describe('PlayerComponent', () => {
         );
         if (onceCalls.length > 0) {
           const manifestParsedCallback = onceCalls[onceCalls.length - 1][1] as Function;
-          const video = component.hlsRef.nativeElement;
+          const video = component.hlsRef!.nativeElement;
           Object.defineProperty(video, 'paused', { value: true, configurable: true });
           manifestParsedCallback();
         }
@@ -1826,10 +1747,10 @@ describe('PlayerComponent', () => {
 
       it('should cover video.onerror branches', () => {
         vi.spyOn(Hls, 'isSupported').mockReturnValue(false);
-        const video = component.hlsRef.nativeElement;
+        const video = component.hlsRef!.nativeElement;
         vi.spyOn(video, 'canPlayType').mockReturnValue('probably');
         vi.spyOn(video, 'addEventListener').mockImplementation(() => {});
-        vi.spyOn(component as any, 'initPlyr').mockImplementation(() => {});
+        vi.spyOn(component as any, 'initVideoJs').mockImplementation(() => {});
 
         (component as any).initPlayer();
 
@@ -1841,76 +1762,6 @@ describe('PlayerComponent', () => {
 
         Object.defineProperty(video, 'error', { value: { code: 2 }, configurable: true });
         video.onerror?.(new Event('error'));
-      });
-
-      it('should cover initPlyr when this.player getter returns null', () => {
-        const div = document.createElement('div');
-        Object.defineProperty(component, 'player', {
-          get: () => null,
-          set: () => {},
-          configurable: true,
-        });
-        (component as any).initPlyr(div, false);
-        delete (component as any).player;
-        (component as any).player = null;
-      });
-
-      it('should cover initPlyr elements branches and DOM controls edge cases', () => {
-        delete (component as any).player;
-        (component as any).player = null;
-
-        component.videoMetadata = null;
-        const div = document.createElement('div');
-        (component as any).initPlyr(div, false);
-
-        component.videoMetadata = { video_id: 'v1', duration: 0, type: 'internal' } as any;
-        (component as any).initPlyr(div, false);
-
-        component.isEmbed = false;
-        component.videoMetadata = { video_id: 'v1', duration: 40, type: 'internal' } as any;
-        const hlsDiv = document.createElement('div');
-        const plyrWrapper = document.createElement('div');
-        plyrWrapper.className = 'plyr';
-        const videoWrapper = document.createElement('div');
-        videoWrapper.className = 'plyr__video-wrapper';
-        const plyrControls = document.createElement('div');
-        plyrControls.className = 'plyr__controls';
-        const settingBtn = document.createElement('button');
-        settingBtn.setAttribute('data-plyr', 'settings');
-        plyrControls.appendChild(settingBtn);
-        plyrWrapper.appendChild(videoWrapper);
-        plyrWrapper.appendChild(plyrControls);
-        hlsDiv.appendChild(plyrWrapper);
-        document.body.appendChild(hlsDiv);
-
-        (component as any).hlsRef = new ElementRef(hlsDiv);
-
-        (component as any).initPlyr(hlsDiv, false);
-        if ((component as any).player) {
-          ((component as any).player as any).elements = {
-            container: plyrWrapper,
-            wrapper: videoWrapper,
-            controls: plyrControls,
-          };
-        }
-        mockReadyCallback?.();
-
-        const commentBtn = plyrControls.querySelector('button.plyr__control') as HTMLButtonElement;
-        const loopBtn = plyrControls.querySelectorAll(
-          'button.plyr__control',
-        )[1] as HTMLButtonElement;
-
-        component.commentCanvasRef = null as any;
-        commentBtn?.click();
-
-        (component as any).player = null as any;
-        loopBtn?.click();
-
-        (component as any).player = { loop: false, elements: undefined } as any;
-        settingBtn.remove();
-        mockReadyCallback?.();
-
-        document.body.removeChild(hlsDiv);
       });
     });
   });

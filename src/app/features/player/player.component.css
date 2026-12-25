@@ -8,6 +8,8 @@
 
 .video-wrapper {
   position: relative;
+  z-index: 0;
+  isolation: isolate;
   width: 100%;
   aspect-ratio: 16 / 9;
   background-color: #000;
@@ -88,27 +90,78 @@
   opacity: 0.9;
 }
 
-.video-wrapper.is-loading ::ng-deep .plyr {
+.video-wrapper.is-loading .vjs-skin {
   opacity: 0;
 }
 
-::ng-deep .plyr {
+video-player.vjs-player {
+  display: contents;
+}
+
+media-container.vjs-skin {
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+  --media-border-radius: 0;
+  --media-video-border-radius: 0;
   transition: opacity 0.3s ease;
 }
 
-::ng-deep .plyr__video-wrapper {
-  height: 100%;
-}
-
-::ng-deep .plyr__video-wrapper video {
-  height: 100%;
+.vjs-skin .vjs-media {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
   object-fit: contain;
   /* アスペクト比を維持して黒帯を入れる */
+}
+
+.vjs-skin youtube-video::part(iframe) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.vjs-custom-control {
+  display: grid;
+  place-items: center;
+}
+
+.vjs-mat-icon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+}
+
+.vjs-loop-button .vjs-mat-icon {
+  opacity: 0.6;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.vjs-loop-button[data-loop] .vjs-mat-icon,
+.vjs-loop-button[aria-pressed='true'] .vjs-mat-icon {
+  color: var(--media-primary, #00ffa3);
+  opacity: 1;
+}
+
+.vjs-context-mat-icon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* コメント入力バーのスタイル */
@@ -857,19 +910,6 @@
 
   .comment-input {
     min-width: 0 !important;
-  }
-
-  ::ng-deep .plyr__controls .plyr__volume input[type="range"] {
-    display: none !important;
-  }
-
-  ::ng-deep .plyr__controls .plyr__volume {
-    flex: 0 0 auto !important;
-    min-width: 0 !important;
-  }
-
-  ::ng-deep .plyr__controls .plyr__progress {
-    flex: 1 1 0% !important;
   }
 
   .buttons-wrapper {

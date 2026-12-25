@@ -1,5 +1,6 @@
 import {
   Component,
+  CUSTOM_ELEMENTS_SCHEMA,
   inject,
   ViewChild,
   ElementRef,
@@ -9,7 +10,7 @@ import {
   AfterViewInit,
   HostListener,
   signal,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
@@ -43,10 +44,24 @@ import { EditVideoDialogComponent } from './edit-video-dialog.component';
 import { LinkifyPipe } from '../../shared/pipes/linkify-pipe';
 import { StampImageComponent } from './stamp-image.component';
 import { StampPickerComponent } from './stamp-picker.component';
-import * as Plyr_ from 'plyr';
-import type PlyrType from 'plyr';
-const Plyr = (Plyr_ as any).default || Plyr_;
-type Plyr = PlyrType;
+import '@videojs/html/video/player';
+import '@videojs/html/video/skin';
+import '@videojs/html/ui/menu-checkbox-item';
+import '@videojs/html/media/youtube-video';
+import '@videojs/html/i18n/locales/ja/register';
+import type { YouTubeSource } from '@videojs/youtube-video';
+
+interface YouTubeEngineLike {
+  unloadModule?: (module: string) => void;
+  setOption?: (module: string, option: string, value: unknown) => void;
+}
+
+interface VideoJsMediaElement extends HTMLElement {
+  currentTime: number;
+  loop: boolean;
+  source?: YouTubeSource | null;
+  engine?: YouTubeEngineLike | null;
+}
 
 @Component({
   selector: 'app-video-player',
@@ -67,13 +82,15 @@ type Plyr = PlyrType;
     MatSnackBarModule,
   ],
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './player.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./player.component.css'],
 })
 export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
-  @ViewChild('hlsElement', { static: true }) hlsRef!: ElementRef<HTMLVideoElement>;
-  @ViewChild('ytElement', { static: true }) ytRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('hlsElement') hlsRef?: ElementRef<HTMLVideoElement>;
+  @ViewChild('ytElement') ytRef?: ElementRef<VideoJsMediaElement>;
+  @ViewChild('videoContainer') videoContainerRef?: ElementRef<HTMLElement>;
   @ViewChild('commentInput') commentInputRef!: ElementRef<HTMLInputElement>;
   @ViewChild('commandInput') commandInputRef!: ElementRef<HTMLInputElement>;
   @ViewChild('commentCanvas') commentCanvasRef!: ElementRef<HTMLCanvasElement>;
@@ -96,7 +113,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private reactionService = inject(ReactionService);
   private hls: Hls | null = null;
   private videoId: string = '';
-  private player: Plyr | null = null;
+  private player: VideoJsMediaElement | null = null;
+  private playerAbortController: AbortController | null = null;
   private viewTimer: any;
   private hasCountedView = false;
   private commentSubscription: Subscription | null = null;
@@ -152,6 +170,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
               this.cdr.detectChanges();
             });
           }
+          this.cdr.detectChanges();
           this.initPlayer();
         });
       }
@@ -283,6 +302,14 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     return this.videoMetadata != null && this.videoMetadata.type !== 'internal';
   }
 
+  get thumbnailVttUrl(): string {
+    if (!this.videoId) {
+      return '';
+    }
+    const token = this.route.snapshot.queryParamMap.get('token') ?? '';
+    return `${environment.apiUrl}/${this.isEmbed ? 'unauthApi/embed' : 'api/videos'}/${this.videoId}/vtt?token=${token}`;
+  }
+
   initPlayer(): void {
     const isYouTube = this.isExternalVideo;
     const playerElement = isYouTube ? this.ytRef?.nativeElement : this.hlsRef?.nativeElement;
@@ -293,8 +320,19 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     if (isYouTube) {
-      // YouTubeの場合はHLSの初期化をスキップして直接Plyrに任せる
-      this.initPlyr(playerElement);
+      const ytElement = playerElement as VideoJsMediaElement;
+      const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+      ytElement.source = {
+        src: this.videoMetadata?.video_url,
+        engine: {
+          youtube: {
+            rel: 0,
+            iv_load_policy: 3,
+            ...(origin ? { origin } : {}),
+          },
+        },
+      };
+      this.initVideoJs(ytElement);
       return;
     }
 
@@ -314,7 +352,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         video.addEventListener(
           'loadedmetadata',
           () => {
-            this.initPlyr(video);
+            this.initVideoJs(video);
           },
           { once: true },
         );
@@ -370,7 +408,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = manifestUrl;
       video.addEventListener('loadedmetadata', () => {
-        this.initPlyr(video);
+        this.initVideoJs(video);
       });
 
       video.addEventListener('error', (e) => {
@@ -394,130 +432,31 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     }
   }
 
-  initPlyr(video: HTMLElement): void {
-    const token = this.route.snapshot.queryParamMap.get('token') ?? '';
-    this.player = new Plyr(video, {
-      youtube: {
-        cc_load_policy: 1,
-        cc_lang_pref: 'oyoo', // ダミー言語により字幕を非表示にしている
-        rel: 0,
-        iv_load_policy: 3,
-      },
-      captions: { active: false },
-      controls: [
-        'play-large',
-        'play',
-        'progress',
-        'current-time',
-        'mute',
-        'volume',
-        'captions',
-        'settings',
-        'fullscreen',
-      ],
-      settings: ['quality', 'speed'],
-      keyboard: { focused: true, global: true },
-      tooltips: { controls: true, seek: true },
-      storage: { enabled: true, key: 'playbacq-plyr' },
-      speed: { selected: 1, options: [0.5, 1, 1.25, 1.5, 1.75, 2, 3] },
-      previewThumbnails: {
-        enabled: true,
-        src: `${environment.apiUrl}/${this.isEmbed ? 'unauthApi/embed' : 'api/videos'}/${this.videoId}/vtt?token=${token}`,
-      },
-    });
+  initVideoJs(media: VideoJsMediaElement): void {
+    this.playerAbortController?.abort();
+    this.playerAbortController = new AbortController();
+    const { signal } = this.playerAbortController;
 
-    if (this.player !== null) {
+    this.player = media;
+
+    if (this.isExternalVideo) {
+      const disableYouTubeCaptions = () => {
+        try {
+          media.engine?.unloadModule?.('captions');
+          media.engine?.unloadModule?.('cc');
+          media.engine?.setOption?.('captions', 'track', {});
+        } catch {}
+      };
+      media.addEventListener('loadedmetadata', disableYouTubeCaptions, { signal });
+      media.addEventListener('playing', disableYouTubeCaptions, { signal });
+    }
+
+    if (!this.isEmbed) {
       const countViewTime = Math.min((this.videoMetadata?.duration ?? 0) / 4, 300) * 1000;
-      this.player.on('ready', () => {
-        if (this.isExternalVideo) {
-          try {
-            (this.player as any).embed?.unloadModule('captions');
-            (this.player as any).embed?.unloadModule('cc');
-          } catch (e) {}
-        }
-
-        // Plyrの要素APIを使用して、DOM構造の変更（特にYouTube iframe化）に依存しないようにする
-        const plyrContainer = (this.player as any).elements?.container || video.closest('.plyr');
-        const plyrVideoWrapper =
-          (this.player as any).elements?.wrapper || video.closest('.plyr__video-wrapper');
-
-        if (plyrVideoWrapper && this.commentCanvasRef) {
-          plyrVideoWrapper.appendChild(this.commentCanvasRef.nativeElement);
-        }
-
-        const controls =
-          (this.player as any).elements?.controls ||
-          plyrContainer?.querySelector('.plyr__controls');
-        const settingBtn = controls?.querySelector('[data-plyr="settings"]');
-
-        if (controls && settingBtn) {
-          const toggleBtn = document.createElement('button');
-          toggleBtn.type = 'button';
-          toggleBtn.className = 'plyr__control';
-          toggleBtn.title = 'コメントの表示/非表示';
-          toggleBtn.style.display = 'flex';
-          toggleBtn.style.alignItems = 'center';
-          toggleBtn.style.justifyContent = 'center';
-
-          // 初期アイコン（chat）を設定
-          toggleBtn.innerHTML = '<span class="material-icons" style="font-size: 18px;">chat</span>';
-
-          // コメント表示/非表示ボタンがクリックされた時の処理
-          toggleBtn.addEventListener('click', () => {
-            this.isCommentVisible = !this.isCommentVisible;
-            if (this.commentCanvasRef) {
-              // 元のコメントのopacityが0.9だから、表示時は0.9に戻す
-              this.commentCanvasRef.nativeElement.style.opacity = this.isCommentVisible
-                ? '0.9'
-                : '0';
-            }
-            toggleBtn.innerHTML = this.isCommentVisible
-              ? '<span class="material-icons" style="font-size: 18px;">chat</span>'
-              : '<span class="material-icons" style="font-size: 18px;">speaker_notes_off</span>';
-          });
-          settingBtn.parentNode?.insertBefore(toggleBtn, settingBtn.nextSibling);
-
-          const loopToggleBtn = document.createElement('button');
-          loopToggleBtn.type = 'button';
-          loopToggleBtn.className = 'plyr__control';
-          loopToggleBtn.title = 'ループ再生のON/OFF';
-          loopToggleBtn.style.display = 'flex';
-          loopToggleBtn.style.alignItems = 'center';
-          loopToggleBtn.style.justifyContent = 'center';
-
-          const updateLoopIcon = () => {
-            if (this.player) {
-              loopToggleBtn.innerHTML = this.player.loop
-                ? '<span class="material-icons" style="font-size: 18px; color: var(--plyr-color-main, #00ffa3);">repeat</span>'
-                : '<span class="material-icons" style="font-size: 18px; opacity: 0.6;">repeat</span>';
-            }
-          };
-          updateLoopIcon();
-          loopToggleBtn.addEventListener('click', () => {
-            if (this.player) {
-              this.player.loop = !this.player.loop;
-              updateLoopIcon();
-            }
-          });
-          settingBtn.parentNode?.insertBefore(loopToggleBtn, toggleBtn.nextSibling);
-        }
-
-        this.isLoading = false;
-        this.updateTags();
-        this.cdr.detectChanges();
-      });
-      if (!this.isEmbed) {
-        this.player.on('playing', () => {
-          if (this.isExternalVideo) {
-            try {
-              (this.player as any).embed?.unloadModule('captions');
-              (this.player as any).embed?.unloadModule('cc');
-              (this.player as any).embed?.setOption('captions', 'track', {});
-            } catch (e) {}
-          }
-
+      media.addEventListener(
+        'playing',
+        () => {
           if (!this.hasCountedView) {
-            // 再生が始まったら10秒後にカウントAPIを叩くタイマーをセット！
             this.viewTimer = setTimeout(() => {
               this.videoService.incrementViewCount(this.videoId).subscribe(() => {
                 console.log('View count incremented for video ID:', this.videoId);
@@ -525,12 +464,29 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
               });
             }, countViewTime);
           }
-        });
+        },
+        { signal },
+      );
 
-        // シーク（飛ばし）を検知したらタイマーを潰す
-        this.player.on('seeking', () => clearTimeout(this.viewTimer));
-      }
+      // シーク（飛ばし）を検知したらタイマーを潰す
+      media.addEventListener('seeking', () => clearTimeout(this.viewTimer), { signal });
     }
+
+    this.isLoading = false;
+    this.updateTags();
+    this.cdr.detectChanges();
+  }
+
+  toggleCommentVisibility(): void {
+    this.setCommentVisibility(!this.isCommentVisible);
+  }
+
+  setCommentVisibility(visible: boolean): void {
+    this.isCommentVisible = visible;
+    if (this.commentCanvasRef) {
+      this.commentCanvasRef.nativeElement.style.opacity = this.isCommentVisible ? '0.9' : '0';
+    }
+    this.cdr.detectChanges();
   }
 
   decideYPosition(): void {
@@ -939,6 +895,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   ngOnDestroy(): void {
+    this.playerAbortController?.abort();
+    clearTimeout(this.viewTimer);
     if (this.hls) {
       this.hls.destroy();
     }
