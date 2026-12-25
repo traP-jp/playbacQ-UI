@@ -202,8 +202,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
                 c.timestamp,
                 c.command,
                 this.stampService,
-                c.createdAt ?? c.createdAt,
-                c.userId ?? c.userId,
+                c.created_at ?? c.created_at,
+                c.user_id ?? c.user_id,
                 c.comment_id,
               ),
             );
@@ -223,8 +223,8 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
                 c.timestamp,
                 c.command,
                 this.stampService,
-                c.createdAt ?? c.createdAt,
-                c.userId ?? c.userId,
+                c.created_at ?? c.created_at,
+                c.user_id ?? c.user_id,
                 c.comment_id,
               ),
             );
