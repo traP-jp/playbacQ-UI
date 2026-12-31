@@ -2672,4 +2672,273 @@ describe('PlayerComponent', () => {
       expect(container.scrollTop).toBe(40);
     });
   });
+
+  describe('WebSocket comment deduplication', () => {
+    it('should not duplicate when WebSocket arrives before HTTP postComment resolves', () => {
+      const postSubject = new Subject<any>();
+      vi.spyOn(commentService, 'postComment').mockReturnValue(postSubject.asObservable());
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 12.345 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('hello ws');
+      component.commandInputRef.nativeElement.value = 'red';
+      component.sendComment();
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBeNull();
+
+      // WebSocket arrives first with the same user/content/timestamp/command
+      messagesSubject.next({
+        comment_id: 501,
+        comment: 'hello ws',
+        timestamp: 12.345,
+        command: 'red',
+        user_id: 'me',
+        created_at: '2026-12-31 16:00:00',
+      });
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBe(501);
+      expect((component as any).pendingComments.length).toBe(0);
+
+      // HTTP resolves afterward with the same comment_id
+      postSubject.next({ comment_id: 501 });
+      postSubject.complete();
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBe(501);
+    });
+
+    it('should not duplicate when HTTP postComment resolves before WebSocket arrives', () => {
+      const postSubject = new Subject<any>();
+      vi.spyOn(commentService, 'postComment').mockReturnValue(postSubject.asObservable());
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 20 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('http first');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      // HTTP resolves first
+      postSubject.next({ comment_id: 601 });
+      postSubject.complete();
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBe(601);
+      expect((component as any).pendingComments.length).toBe(0);
+
+      // WebSocket echoes the same comment_id afterward
+      messagesSubject.next({
+        comment_id: 601,
+        comment: 'http first',
+        timestamp: 20,
+        command: '',
+        user_id: 'me',
+        created_at: '2026-12-31 16:00:00',
+      });
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBe(601);
+    });
+
+    it('should keep another user comment with identical text/timestamp/command while own post is pending', () => {
+      const postSubject = new Subject<any>();
+      vi.spyOn(commentService, 'postComment').mockReturnValue(postSubject.asObservable());
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 10 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('same text');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      // Another user posts the exact same comment at the exact same timestamp
+      messagesSubject.next({
+        comment_id: 701,
+        comment: 'same text',
+        timestamp: 10,
+        command: '',
+        user_id: 'other-user',
+        created_at: '2026-12-31 16:00:00',
+      });
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).pendingComments.length).toBe(1);
+
+      // Now own comment echoes back via WebSocket
+      messagesSubject.next({
+        comment_id: 702,
+        comment: 'same text',
+        timestamp: 10,
+        command: '',
+        user_id: 'me',
+        created_at: '2026-12-31 16:00:01',
+      });
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).pendingComments.length).toBe(0);
+      expect(
+        (component as any).comments.map((c: Comment) => [c.userId, c.commentId]),
+      ).toEqual([
+        ['me', 702],
+        ['other-user', 701],
+      ]);
+
+      postSubject.next({ comment_id: 702 });
+      postSubject.complete();
+      expect((component as any).comments.length).toBe(2);
+    });
+
+    it('should reconcile two identical pending comments 1-to-1 with distinct commentIds', () => {
+      const postSubject1 = new Subject<any>();
+      const postSubject2 = new Subject<any>();
+      vi.spyOn(commentService, 'postComment')
+        .mockReturnValueOnce(postSubject1.asObservable())
+        .mockReturnValueOnce(postSubject2.asObservable());
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 15 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('dup');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      component.inputCommentValue.set('dup');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).pendingComments.length).toBe(2);
+
+      messagesSubject.next({
+        comment_id: 801,
+        comment: 'dup',
+        timestamp: 15,
+        command: '',
+        user_id: 'me',
+      });
+      messagesSubject.next({
+        comment_id: 802,
+        comment: 'dup',
+        timestamp: 15,
+        command: '',
+        user_id: 'me',
+      });
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).pendingComments.length).toBe(0);
+      expect((component as any).comments.map((c: Comment) => c.commentId)).toEqual([801, 802]);
+
+      postSubject1.next({ comment_id: 801 });
+      postSubject1.complete();
+      postSubject2.next({ comment_id: 802 });
+      postSubject2.complete();
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).comments.map((c: Comment) => c.commentId)).toEqual([801, 802]);
+    });
+
+    it('should remove optimistic comment if WebSocket already inserted same comment_id with mismatched timestamp', () => {
+      const postSubject = new Subject<any>();
+      vi.spyOn(commentService, 'postComment').mockReturnValue(postSubject.asObservable());
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 30 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('rounded ts');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      // WebSocket arrives with timestamp differing by > 1e-3 so pending match fails
+      messagesSubject.next({
+        comment_id: 901,
+        comment: 'rounded ts',
+        timestamp: 30.5,
+        command: '',
+        user_id: 'me',
+      });
+
+      expect((component as any).comments.length).toBe(2);
+
+      // HTTP resolves with comment_id 901 -> optimistic entry is removed
+      postSubject.next({ comment_id: 901 });
+      postSubject.complete();
+
+      expect((component as any).comments.length).toBe(1);
+      expect((component as any).comments[0].commentId).toBe(901);
+      expect((component as any).comments[0].timestamp).toBe(30.5);
+      expect((component as any).pendingComments.length).toBe(0);
+    });
+
+    it('should rollback optimistic comment and remove pending entry on postComment error', () => {
+      vi.spyOn(window, 'alert').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(commentService, 'postComment').mockReturnValue(
+        throwError(() => new Error('Network error')),
+      );
+      (component as any).userId = 'me';
+      (component as any).player = { currentTime: 40 };
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      component.inputCommentValue.set('will fail');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      expect((component as any).comments.length).toBe(0);
+      expect(component.sortedComments.length).toBe(0);
+      expect((component as any).pendingComments.length).toBe(0);
+    });
+
+    it('should populate snake_case created_at and user_id from WebSocket and deduplicate when comment_id is omitted', () => {
+      (component as any).userId = null;
+      (component as any).comments = [];
+      (component as any).pendingComments = [];
+
+      messagesSubject.next({
+        comment: 'from snake case',
+        timestamp: 5,
+        command: '',
+        user_id: 'alice',
+        created_at: '2026-12-31 12:34:56',
+      });
+
+      expect((component as any).comments.length).toBe(1);
+      const added = (component as any).comments[0] as Comment;
+      expect(added.userId).toBe('alice');
+      expect(added.createdAt).toBe(new Date('2026-12-31T12:34:56Z').getTime());
+      expect(added.commentId).toBeNull();
+
+      // Pending comment with omitted comment_id in WebSocket message still deduplicates
+      const postSubject = new Subject<any>();
+      vi.spyOn(commentService, 'postComment').mockReturnValue(postSubject.asObservable());
+      (component as any).player = { currentTime: 7 };
+      component.inputCommentValue.set('no id ws');
+      component.commandInputRef.nativeElement.value = '';
+      component.sendComment();
+
+      messagesSubject.next({
+        comment: 'no id ws',
+        timestamp: 7,
+        command: '',
+        user_id: 'bob',
+      });
+
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).pendingComments.length).toBe(0);
+
+      // Post already removed from pendingComments; resolving removes nothing extra
+      postSubject.next({ comment_id: 999 });
+      postSubject.complete();
+      expect((component as any).comments.length).toBe(2);
+      expect((component as any).comments[1].commentId).toBe(999);
+    });
+  });
 });
