@@ -68,6 +68,14 @@ interface VideoJsMediaElement extends HTMLElement {
   engine?: YouTubeEngineLike | null;
 }
 
+interface PendingComment {
+  comment: Comment;
+  text: string;
+  timestamp: number;
+  command: string;
+  userId: string | null;
+}
+
 @Component({
   selector: 'app-video-player',
   imports: [
@@ -130,6 +138,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private ctx!: CanvasRenderingContext2D;
   private animationFrameId: number = 0;
   private comments: Comment[] = [];
+  private pendingComments: PendingComment[] = [];
   private reactions: Reactions[] = [];
   private tagSearchSubject = new Subject<string>();
   private userId: string | null = null;
@@ -246,15 +255,39 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         console.log('Received comment via WebSocket:', msg);
         const text = msg.comment ?? msg.content ?? '';
         const command = msg.command ?? '';
+        const timestamp = msg.timestamp;
+        const createdAt = msg.created_at ?? msg.createdAt;
+        const msgUserId = msg.user_id ?? msg.userId ?? null;
+        const commentId = msg.comment_id ?? null;
+
+        if (commentId !== null && this.comments.some((c) => c.commentId === commentId)) {
+          return;
+        }
+
+        const pendingIndex = this.pendingComments.findIndex(
+          (pending) =>
+            pending.text === text &&
+            pending.command === command &&
+            Math.abs(pending.timestamp - timestamp) < 1e-3 &&
+            (pending.userId === null || msgUserId === null || pending.userId === msgUserId),
+        );
+        if (pendingIndex !== -1) {
+          const [matched] = this.pendingComments.splice(pendingIndex, 1);
+          if (commentId !== null) {
+            matched.comment.commentId = commentId;
+          }
+          return;
+        }
+
         this.comments.push(
           new Comment(
             text,
-            msg.timestamp,
+            timestamp,
             command,
             this.stampService,
-            msg.createdAt ?? msg.createdAt,
-            msg.userId ?? msg.userId,
-            msg.comment_id,
+            createdAt,
+            msgUserId,
+            commentId,
           ),
         );
         this.decideYPosition();
@@ -697,6 +730,13 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     return this.inputCommentValue().trim().length > 0 && this.inputCommentValue().length <= 140;
   }
 
+  private removePendingComment(entry: PendingComment): void {
+    const index = this.pendingComments.indexOf(entry);
+    if (index !== -1) {
+      this.pendingComments.splice(index, 1);
+    }
+  }
+
   sendComment(): void {
     if (!this.player) {
       console.warn('Player is not initialized yet. Cannot send comment.');
@@ -721,17 +761,37 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       this.userId,
       null,
     );
+    const pendingEntry: PendingComment = {
+      comment: newComment,
+      text: commentText,
+      timestamp: currentTime,
+      command: commandText,
+      userId: this.userId,
+    };
     this.comments.push(newComment);
+    this.pendingComments.push(pendingEntry);
     this.decideYPosition();
     this.updateSortedComments();
     this.commentService.postComment(this.videoId, commentText, currentTime, commandText).subscribe({
       next: (res) => {
-        if (res?.comment_id != null) {
-          newComment.commentId = res.comment_id;
+        this.removePendingComment(pendingEntry);
+        const commentId = res?.comment_id ?? null;
+        if (commentId !== null && newComment.commentId === null) {
+          if (this.comments.some((c) => c !== newComment && c.commentId === commentId)) {
+            this.comments = this.comments.filter((c) => c !== newComment);
+            this.decideYPosition();
+            this.updateSortedComments();
+          } else {
+            newComment.commentId = commentId;
+          }
         }
         console.log('Comment:', commentText, 'at', currentTime, 'with commands:', commandText);
       },
       error: (err: any) => {
+        this.removePendingComment(pendingEntry);
+        this.comments = this.comments.filter((c) => c !== newComment);
+        this.decideYPosition();
+        this.updateSortedComments();
         console.error('Failed to post comment:', err);
         alert('コメントの投稿に失敗しました。');
       },
@@ -1268,6 +1328,7 @@ export class PlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     if (this.userIconUrl) {
       URL.revokeObjectURL(this.userIconUrl);
     }
+    this.pendingComments = [];
     this.commentService.disconnect();
   }
 }
